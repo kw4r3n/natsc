@@ -45,6 +45,18 @@ bool suppressed(const fcitx::InputContext *ic) {
         fcitx::CapabilityFlag::PasswordOrSensitive});
 }
 
+template <typename Word>
+std::string candidateComment(fcitx::Instance *instance, fcitx::InputContext *ic, const Word &word) {
+    if constexpr (requires(const Word &w) { w.comment(); }) {
+        return instance->outputFilter(ic, word.comment()).toString();
+    } else {
+        (void)instance;
+        (void)ic;
+        (void)word;
+        return {};
+    }
+}
+
 struct Snapshot {
     std::vector<std::string> words, labels, comments;
     int32_t cursor;
@@ -332,7 +344,7 @@ public:
                 indices_.push_back(i);
                 words.push_back(instance_->outputFilter(ic, candidate.text()).toString());
                 labels.push_back((candidate.hasCustomLabel() ? candidate.customLabel() : list->label(i)).toString());
-                comments.push_back(instance_->outputFilter(ic, candidate.comment()).toString());
+                comments.push_back(candidateComment(instance_, ic, candidate));
             }
             if (const auto *page = list->toPageable()) {
                 previous = page->hasPrev(); next = page->hasNext();
@@ -423,4 +435,8 @@ public:
     fcitx::AddonInstance *create(fcitx::AddonManager *manager) override { return new QuickUI(manager->instance()); }
 };
 }
+#ifdef FCITX_ADDON_FACTORY_V2
 FCITX_ADDON_FACTORY_V2(natscquick, Factory);
+#else
+FCITX_ADDON_FACTORY(Factory);
+#endif

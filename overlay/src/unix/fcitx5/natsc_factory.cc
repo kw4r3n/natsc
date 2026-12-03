@@ -20,4 +20,8 @@ class NatscFactory final : public AddonFactory {
 
 }  // namespace fcitx::natsc
 
+#ifdef FCITX_ADDON_FACTORY_V2
 FCITX_ADDON_FACTORY_V2(natsc, fcitx::natsc::NatscFactory)
+#else
+FCITX_ADDON_FACTORY(fcitx::natsc::NatscFactory)
+#endif

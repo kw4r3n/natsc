@@ -5,7 +5,11 @@
 #include <fcitx-config/rawconfig.h>
 #include <fcitx-module/spell/spell_public.h>
 #include <fcitx-utils/key.h>
+#if __has_include(<fcitx-utils/standardpaths.h>)
 #include <fcitx-utils/standardpaths.h>
+#else
+#include <fcitx-utils/standardpath.h>
+#endif
 #include <fcitx-utils/utf8.h>
 #include <fcitx/addonfactory.h>
 #include <fcitx/addonmanager.h>
@@ -197,8 +201,14 @@ class Engine final : public fcitx::InputMethodEngine {
     if (options.spelling && !spell_) spell_ = manager_->addon("spell", true);
     if (options.learning && !history_) history_ = std::make_unique<SelectionHistory>(SelectionHistoryPath());
     if (ValidLanguage(state->language) && !models_.contains(state->language)) {
+#if __has_include(<fcitx-utils/standardpaths.h>)
       const auto file = fcitx::StandardPaths::global().locate(fcitx::StandardPathsType::PkgData,
           "natsc-latin/" + state->language + ".sqlite3");
+#else
+      const std::filesystem::path file = fcitx::StandardPath::global().locate(
+          fcitx::StandardPath::Type::PkgData,
+          "natsc-latin/" + state->language + ".sqlite3");
+#endif
       models_[state->language] = std::make_unique<Model>(file, state->language);
     }
     auto model = models_.find(state->language);
@@ -441,4 +451,8 @@ class Factory final : public fcitx::AddonFactory {
 };
 }  // namespace natsc::latin
 
+#ifdef FCITX_ADDON_FACTORY_V2
 FCITX_ADDON_FACTORY_V2(natsclatin, natsc::latin::Factory)
+#else
+FCITX_ADDON_FACTORY(natsc::latin::Factory)
+#endif

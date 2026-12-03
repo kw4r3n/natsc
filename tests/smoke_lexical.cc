@@ -142,8 +142,10 @@ int main(int argc, char** argv) {
         nullptr, nullptr, nullptr) == SQLITE_OK);
     sqlite3_close(db);
   }
-  fcitx::setupTestingEnvironmentPath(root, {root / "addon", NATSC_SYSTEM_FCITX5_LIBDIR},
-      {root / "share/fcitx5", "/usr/share/fcitx5", "/usr/share/fcitx5/testing"});
+  fcitx::setupTestingEnvironment(
+      root.string(),
+      {(root / "addon").string(), NATSC_SYSTEM_FCITX5_LIBDIR},
+      {(root / "share/fcitx5").string(), "/usr/share/fcitx5", "/usr/share/fcitx5/testing"});
   std::string profile = (root / "profile-XXXXXX").string();
   Check(mkdtemp(profile.data()));
   cleanup.profile = profile;

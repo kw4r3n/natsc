@@ -82,8 +82,10 @@ int main(int argc, char** argv) {
   // Test inputs are public synthetic examples; keep this utility off real profiles.
   Check(profile.string().starts_with((std::filesystem::current_path() / "build").string() + "/"));
   std::filesystem::create_directories(profile);
-  fcitx::setupTestingEnvironmentPath(root, {root / "addon", NATSC_SYSTEM_FCITX5_LIBDIR},
-      {root / "share/fcitx5", "/usr/share/fcitx5", "/usr/share/fcitx5/testing"});
+  fcitx::setupTestingEnvironment(
+      root.string(),
+      {(root / "addon").string(), NATSC_SYSTEM_FCITX5_LIBDIR},
+      {(root / "share/fcitx5").string(), "/usr/share/fcitx5", "/usr/share/fcitx5/testing"});
   setenv("XDG_CONFIG_HOME", profile.c_str(), 1);
   char name[] = "natsc-japanese-learning-probe";
   char disable[] = "--disable=all";

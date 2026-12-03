@@ -37,8 +37,10 @@ int main(int argc, char** argv) {
   const bool paced = argc == 3 && std::string(argv[2]) == "--ai-paced";
   const bool ai = paper || paced || (argc == 3 && std::string(argv[2]) == "--ai");
   const auto root = std::filesystem::absolute(argv[1]);
-  fcitx::setupTestingEnvironmentPath(root, {root / "addon", NATSC_SYSTEM_FCITX5_LIBDIR},
-      {root / "share/fcitx5", "/usr/share/fcitx5", "/usr/share/fcitx5/testing"});
+  fcitx::setupTestingEnvironment(
+      root.string(),
+      {(root / "addon").string(), NATSC_SYSTEM_FCITX5_LIBDIR},
+      {(root / "share/fcitx5").string(), "/usr/share/fcitx5", "/usr/share/fcitx5/testing"});
   std::string profile = (root / "profile-XXXXXX").string();
   const auto* created = mkdtemp(profile.data());
   assert(created);

@@ -1,0 +1,23 @@
+--- a/src/unix/fcitx5/mozc_response_parser.cc
++++ b/src/unix/fcitx5/mozc_response_parser.cc
+@@ -88,7 +88,19 @@ class MozcCandidateWord final : public CandidateWord {
+   MozcCandidateWord(int id, std::string text, std::string comment,
+                     MozcEngine* engine)
+       : CandidateWord(Text(std::move(text))), id_(id), engine_(engine) {
+-    setComment(Text(std::move(comment)));
++    applyComment(this, std::move(comment));
++  }
++
++  template <typename Word>
++  static void applyComment(Word* self, std::string comment) {
++    if constexpr (requires(Word& w, Text t) { w.setComment(std::move(t)); }) {
++      self->setComment(Text(std::move(comment)));
++    } else if (!comment.empty()) {
++      Text combined = self->text();
++      combined.append(" ");
++      combined.append(std::move(comment));
++      self->setText(std::move(combined));
++    }
+   }
+ 
+   void select(InputContext* inputContext) const override {
