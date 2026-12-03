@@ -26,7 +26,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
-      - name: Free disk space for Mozc and llama.cpp build
+      - name: Free disk space for Mozc, llama.cpp, and clean container check
         run: |
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
           for v in ANDROID_HOME ANDROID_SDK_ROOT ANDROID_NDK_HOME ANDROID_NDK_ROOT ANDROID_NDK_LATEST_HOME; do
@@ -47,10 +47,10 @@ jobs:
           restore-keys: |
             bazel-ubuntu24-
 
-      - name: Run one-command installer
-        run: ./install.sh --yes --no-services --no-fcitx-setup
+      - name: Run full source installer (--from-source)
+        run: ./install.sh --from-source --with-latin --yes --no-services --no-fcitx-setup
 
-      - name: Verify installed artifacts and run smoke test
+      - name: Verify source-built artifacts, smoke test, package prebuilt bundle, and uninstall
         run: |
           test -f "$HOME/.local/share/natsc/runtime/lib/natsc.so"
           test -x "$HOME/.local/share/natsc/runtime/bin/natsc_settings"
@@ -60,14 +60,62 @@ jobs:
           test -f "$HOME/.local/share/fcitx5/addon/natsc.conf"
           test -f "$HOME/.local/share/fcitx5/inputmethod/natsc.conf"
           test -f "$HOME/.local/share/natsc/candidate-ui/libnatscquick.so"
+          test -f "$HOME/.local/share/natsc/latin/natsclatin.so"
           "$HOME/.local/share/natsc/venv/bin/python3" -c 'import PySide6.QtQuick, PySide6.QtWidgets, PySide6.QtDBus, gi; print("PySide6+GI OK")'
           make smoke
-
-      - name: Verify clean uninstall
-        run: |
+          mkdir -p dist
+          python3 scripts/prebuilt.py package --target ubuntu-24.04-x86_64 --output dist/natsc-ubuntu-24.04-x86_64.tar.gz
           ./install.sh uninstall --no-services
           test ! -e "$HOME/.local/share/natsc"
           test ! -e "$HOME/.local/share/fcitx5/addon/natsc.conf"
+
+      - name: Verify fast prebuilt install inside clean ubuntu:24.04 container
+        run: |
+          docker run --rm -i \
+            -v "$PWD/dist:/dist:ro" \
+            -v "$PWD/install.sh:/src-install.sh:ro" \
+            -v "$PWD/scripts:/src-scripts:ro" \
+            ubuntu:24.04 \
+            bash -eu -s <<'CLEAN_SCRIPT'
+          apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y python3 ca-certificates sudo
+          id natsc-user >/dev/null 2>&1 || useradd -m natsc-user
+          cat <<'EOF' > /etc/sudoers.d/natsc-user
+          Defaults env_keep += "DEBIAN_FRONTEND"
+          natsc-user ALL=(ALL) NOPASSWD: ALL
+          EOF
+          chmod 0440 /etc/sudoers.d/natsc-user
+          mkdir -p /tmp/repo-min
+          cp /src-install.sh /tmp/repo-min/install.sh
+          cp -r /src-scripts /tmp/repo-min/scripts
+          chmod 0755 /tmp/repo-min/install.sh
+          chown -R natsc-user:natsc-user /tmp/repo-min
+
+          su -s /bin/bash natsc-user -c '
+            set -eu
+            export HOME=/home/natsc-user
+            export DEBIAN_FRONTEND=noninteractive
+            /tmp/repo-min/install.sh --prebuilt-file /dist/natsc-ubuntu-24.04-x86_64.tar.gz --with-latin --yes --no-services --no-fcitx-setup
+            for bin in \
+              "$HOME/.local/share/natsc/runtime/lib/natsc.so" \
+              "$HOME/.local/share/natsc/runtime/bin/natsc_settings" \
+              "$HOME/.local/share/natsc/runtime/bin/natsc_dictionary" \
+              "$HOME/.local/share/natsc/runtime/build/runtime/bin/llama-server" \
+              "$HOME/.local/share/natsc/runtime/build/mozkey/src/bazel-bin/zenz_scorer/natsc_scorer" \
+              "$HOME/.local/share/natsc/candidate-ui/libnatscquick.so" \
+              "$HOME/.local/share/natsc/latin/natsclatin.so"; do
+              test -e "$bin"
+              if ldd "$bin" | grep -E "not found"; then
+                exit 1
+              fi
+            done
+            PY_BIN="$HOME/.local/share/natsc/venv/bin/python3"
+            [ -x "$PY_BIN" ] || PY_BIN="python3"
+            "$PY_BIN" -c '\''import PySide6.QtQuick, PySide6.QtWidgets, PySide6.QtDBus, gi; print("PySide6+GI OK")'\''
+            /tmp/repo-min/install.sh uninstall --no-services
+            test ! -e "$HOME/.local/share/natsc"
+            test ! -e "$HOME/.local/share/fcitx5/addon/natsc.conf"
+          '
+          CLEAN_SCRIPT
 
   select-distro-matrix:
     if: inputs.distro != 'ubuntu-24.04'
@@ -87,21 +135,25 @@ jobs:
           all_distros = [
               {
                   "name": "debian-trixie",
+                  "target": "debian-13-x86_64",
                   "image": "debian:trixie",
                   "bootstrap": "apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y python3 ca-certificates sudo",
               },
               {
                   "name": "fedora-latest",
+                  "target": "fedora-x86_64",
                   "image": "fedora:latest",
-                  "bootstrap": "dnf install -y python3 ca-certificates shadow-utils util-linux sudo",
+                  "bootstrap": "dnf install -y python3 ca-certificates shadow-utils util-linux sudo tar",
               },
               {
                   "name": "archlinux-latest",
+                  "target": "arch-x86_64",
                   "image": "archlinux:latest",
                   "bootstrap": "pacman -Syu --noconfirm python ca-certificates sudo",
               },
               {
                   "name": "opensuse-tumbleweed",
+                  "target": "opensuse-tumbleweed-x86_64",
                   "image": "opensuse/tumbleweed",
                   "bootstrap": "zypper --non-interactive refresh && zypper --non-interactive install python3 ca-certificates shadow sudo",
               },
@@ -139,14 +191,16 @@ jobs:
           restore-keys: |
             bazel-${{ matrix.name }}-
 
-      - name: Run full installer inside ${{ matrix.image }}
+      - name: Run full source installer inside ${{ matrix.image }} and package bundle
         env:
           DISTRO_IMAGE: ${{ matrix.image }}
           DISTRO_BOOTSTRAP: ${{ matrix.bootstrap }}
+          TARGET_NAME: ${{ matrix.target }}
         run: |
-          mkdir -p "$HOME/.cache/natsc-ci-bazel"
+          mkdir -p "$HOME/.cache/natsc-ci-bazel" dist
           docker run --rm -i \
             -e DISTRO_BOOTSTRAP="$DISTRO_BOOTSTRAP" \
+            -e TARGET_NAME="$TARGET_NAME" \
             -e HOST_UID="$(id -u)" \
             -e HOST_GID="$(id -g)" \
             -v "$PWD:/work" \
@@ -172,8 +226,8 @@ jobs:
             export HOME=/home/natsc-ci
             export DEBIAN_FRONTEND=noninteractive
             unset ANDROID_HOME ANDROID_SDK_ROOT ANDROID_NDK_HOME ANDROID_NDK_ROOT ANDROID_NDK_LATEST_HOME
-            git config --global --add safe.directory "*"
-            ./install.sh --yes --no-services --no-fcitx-setup
+            printf "[safe]\n\tdirectory = *\n" > "$HOME/.gitconfig"
+            ./install.sh --from-source --with-latin --yes --no-services --no-fcitx-setup
             test -f "$HOME/.local/share/natsc/runtime/lib/natsc.so"
             test -x "$HOME/.local/share/natsc/runtime/bin/natsc_settings"
             test -x "$HOME/.local/share/natsc/runtime/bin/natsc_dictionary"
@@ -182,12 +236,70 @@ jobs:
             test -f "$HOME/.local/share/fcitx5/addon/natsc.conf"
             test -f "$HOME/.local/share/fcitx5/inputmethod/natsc.conf"
             test -f "$HOME/.local/share/natsc/candidate-ui/libnatscquick.so"
+            test -f "$HOME/.local/share/natsc/latin/natsclatin.so"
             PY_BIN="$HOME/.local/share/natsc/venv/bin/python3"
             [ -x "$PY_BIN" ] || PY_BIN="python3"
             "$PY_BIN" -c '\''import PySide6.QtQuick, PySide6.QtWidgets, PySide6.QtDBus, gi; print("PySide6+GI OK")'\''
             make smoke
+            python3 scripts/prebuilt.py package --target "$TARGET_NAME" --output "dist/natsc-$TARGET_NAME.tar.gz"
             ./install.sh uninstall --no-services
             test ! -e "$HOME/.local/share/natsc"
             test ! -e "$HOME/.local/share/fcitx5/addon/natsc.conf"
           '
           CONTAINER_SCRIPT
+
+      - name: Verify fast prebuilt install inside clean ${{ matrix.image }} container
+        env:
+          DISTRO_IMAGE: ${{ matrix.image }}
+          DISTRO_BOOTSTRAP: ${{ matrix.bootstrap }}
+          TARGET_NAME: ${{ matrix.target }}
+        run: |
+          docker run --rm -i \
+            -e DISTRO_BOOTSTRAP="$DISTRO_BOOTSTRAP" \
+            -e TARGET_NAME="$TARGET_NAME" \
+            -v "$PWD/dist:/dist:ro" \
+            -v "$PWD/install.sh:/src-install.sh:ro" \
+            -v "$PWD/scripts:/src-scripts:ro" \
+            "$DISTRO_IMAGE" \
+            bash -eu -s <<'CLEAN_SCRIPT'
+          eval "$DISTRO_BOOTSTRAP"
+          id natsc-user >/dev/null 2>&1 || useradd -m natsc-user
+          cat <<'EOF' > /etc/sudoers.d/natsc-user
+          Defaults env_keep += "DEBIAN_FRONTEND"
+          Defaults:natsc-user !targetpw
+          natsc-user ALL=(ALL) NOPASSWD: ALL
+          EOF
+          chmod 0440 /etc/sudoers.d/natsc-user
+          mkdir -p /tmp/repo-min
+          cp /src-install.sh /tmp/repo-min/install.sh
+          cp -r /src-scripts /tmp/repo-min/scripts
+          chmod 0755 /tmp/repo-min/install.sh
+          chown -R natsc-user:natsc-user /tmp/repo-min
+
+          su -s /bin/bash natsc-user -c '
+            set -eu
+            export HOME=/home/natsc-user
+            export DEBIAN_FRONTEND=noninteractive
+            /tmp/repo-min/install.sh --prebuilt-file "/dist/natsc-$TARGET_NAME.tar.gz" --with-latin --yes --no-services --no-fcitx-setup
+            for bin in \
+              "$HOME/.local/share/natsc/runtime/lib/natsc.so" \
+              "$HOME/.local/share/natsc/runtime/bin/natsc_settings" \
+              "$HOME/.local/share/natsc/runtime/bin/natsc_dictionary" \
+              "$HOME/.local/share/natsc/runtime/build/runtime/bin/llama-server" \
+              "$HOME/.local/share/natsc/runtime/build/mozkey/src/bazel-bin/zenz_scorer/natsc_scorer" \
+              "$HOME/.local/share/natsc/candidate-ui/libnatscquick.so" \
+              "$HOME/.local/share/natsc/latin/natsclatin.so"; do
+              test -e "$bin"
+              echo "--- ldd $bin ---"
+              if ldd "$bin" | grep -E "not found"; then
+                exit 1
+              fi
+            done
+            PY_BIN="$HOME/.local/share/natsc/venv/bin/python3"
+            [ -x "$PY_BIN" ] || PY_BIN="python3"
+            "$PY_BIN" -c '\''import PySide6.QtQuick, PySide6.QtWidgets, PySide6.QtDBus, gi; print("PySide6+GI OK")'\''
+            /tmp/repo-min/install.sh uninstall --no-services
+            test ! -e "$HOME/.local/share/natsc"
+            test ! -e "$HOME/.local/share/fcitx5/addon/natsc.conf"
+          '
+          CLEAN_SCRIPT

@@ -27,8 +27,9 @@ def recorded_file(state_home, path, digest):
     return False
 
 
-def install(data_home, config_home, state_home, with_classicui=False, addon_home=None, python_executable="/usr/bin/python3"):
+def install(data_home, config_home, state_home, with_classicui=False, addon_home=None, python_executable="/usr/bin/python3", source_root=None):
     addon_home = addon_home or Path.home() / '.local/lib/fcitx5'
+    src_root = Path(source_root) if source_root is not None else ROOT
     if not addon_home.is_absolute() or any(c in str(addon_home) for c in '\n\r\0'):
         raise ValueError('Addon path must be absolute and contain no newlines or NUL')
     for directory in (data_home, config_home, state_home):
@@ -38,10 +39,10 @@ def install(data_home, config_home, state_home, with_classicui=False, addon_home
     if not py_path.is_absolute() or any(c in str(py_path) for c in '\n\r\0'):
         raise ValueError('python_executable must be an absolute path and contain no newlines or NUL')
     runtime = data_home / 'natsc/candidate-ui'
-    files = {runtime / name: (ROOT / 'candidate-ui' / name).read_bytes()
+    files = {runtime / name: (src_root / 'candidate-ui' / name).read_bytes()
              for name in ('panel.py', 'CandidatePanel.qml', 'anchor.js', 'appearance.py', 'settings.py', 'offscreen_scene.py')}
-    files[runtime / 'libnatscquick.so'] = (ROOT / 'build/candidate-ui/libnatscquick.so').read_bytes()
-    metadata = (ROOT / 'candidate-ui/natscquick.conf').read_text().replace('Library=libnatscquick', f'Library={runtime}/libnatscquick')
+    files[runtime / 'libnatscquick.so'] = (src_root / 'build/candidate-ui/libnatscquick.so').read_bytes()
+    metadata = (src_root / 'candidate-ui/natscquick.conf').read_text().replace('Library=libnatscquick', f'Library={runtime}/libnatscquick')
     files[data_home / 'fcitx5/addon/natscquick.conf'] = metadata.encode()
     argument = systemd_argument(runtime / 'panel.py')
     if str(py_path) == '/usr/bin/python3':
@@ -64,11 +65,11 @@ def install(data_home, config_home, state_home, with_classicui=False, addon_home
         '[Install]\nWantedBy=graphical-session.target\n'
     ).encode()
     if with_classicui:
-        provenance_path = ROOT / 'build/candidate-ui/classicui-provenance.json'
+        provenance_path = src_root / 'build/candidate-ui/classicui-provenance.json'
         provenance = json.loads(provenance_path.read_text())
-        classic = (ROOT / 'build/candidate-ui/libnatsc-classicui.so').read_bytes()
-        loader = (ROOT / 'build/candidate-ui/libnatsc-classicui-loader.so').read_bytes()
-        patch = (ROOT / 'candidate-ui/patches/fcitx5-5.1.23-foreign-surface.patch').read_bytes()
+        classic = (src_root / 'build/candidate-ui/libnatsc-classicui.so').read_bytes()
+        loader = (src_root / 'build/candidate-ui/libnatsc-classicui-loader.so').read_bytes()
+        patch = (src_root / 'candidate-ui/patches/fcitx5-5.1.23-foreign-surface.patch').read_bytes()
         metadata = CLASSICUI_METADATA.read_text()
         config = configparser.ConfigParser(interpolation=None)
         config.read_string(metadata)

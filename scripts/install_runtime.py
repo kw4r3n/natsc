@@ -46,7 +46,7 @@ def atomic_write(path, data):
         pending.unlink(missing_ok=True)
 
 
-def install(data_home, config_home, gui_python="/usr/bin/python3"):
+def install(data_home, config_home, gui_python="/usr/bin/python3", source_root=None, model_path=None):
     if not data_home.is_absolute() or not config_home.is_absolute():
         raise ValueError("XDG_DATA_HOME and XDG_CONFIG_HOME must be absolute paths")
     gui_python_path = Path(gui_python)
@@ -56,9 +56,14 @@ def install(data_home, config_home, gui_python="/usr/bin/python3"):
     script = str(runtime / "scripts/run_local.py")
     if any(character in script for character in "\n\r\0"):
         raise ValueError("Runtime path cannot contain newline or NUL characters")
+    src_root = Path(source_root) if source_root is not None else ROOT
+    model_override = Path(model_path) if model_path is not None else None
+    source_paths = {}
     for source in FILES:
-        if not (ROOT / source).is_file():
-            raise RuntimeError(f"Missing {ROOT / source}; run make build runtime model first")
+        candidate = model_override if (source == str(MODEL_PATH) and model_override is not None) else (src_root / source)
+        if not candidate.is_file():
+            raise RuntimeError(f"Missing {candidate}; run make build runtime model first")
+        source_paths[source] = candidate
     argument = systemd_argument(script)
     unit = (
         "[Unit]\nDescription=Natsc local AI conversion\nPartOf=graphical-session.target\n\n"
@@ -108,7 +113,7 @@ def install(data_home, config_home, gui_python="/usr/bin/python3"):
         for source, target in FILES.items():
             pending = staging / target
             pending.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(ROOT / source, pending)
+            shutil.copy2(source_paths[source], pending)
         if digest(staging / MODEL_PATH) != SHA256:
             raise RuntimeError("Model checksum mismatch; installed runtime preserved")
         backups = {}

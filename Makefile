@@ -1,8 +1,10 @@
 BAZELISK ?=
 CMAKE ?= cmake
+GGML_NATIVE ?= ON
+BUILD_JOBS ?= $(shell nproc 2>/dev/null || echo 4)
 MOZC = $(CURDIR)/build/mozkey/src
 FLAGS = -c opt --//unix/fcitx5:use_server=False --dynamic_mode=off --copt=-fvisibility=hidden --linkopt=-Wl,--exclude-libs,ALL
-RUNTIME_FLAGS = -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DGGML_NATIVE=ON -DGGML_CUDA=OFF -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_BUILD_SERVER=ON -DLLAMA_OPENSSL=OFF
+RUNTIME_FLAGS = -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DGGML_NATIVE=$(GGML_NATIVE) -DGGML_CUDA=OFF -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_BUILD_SERVER=ON -DLLAMA_OPENSSL=OFF
 
 .PHONY: doctor install uninstall install-icons install-themes prepare build test smoke runtime runtime-vulkan model lexical test-lexical dictionary test-dictionary test-japanese-learning install-runtime test-gui settings test-full-settings
 doctor:
@@ -44,11 +46,11 @@ test-japanese-learning: smoke
 
 runtime: prepare
 	$(CMAKE) -S build/llama.cpp -B build/runtime -G Ninja $(RUNTIME_FLAGS) -DGGML_VULKAN=OFF
-	$(CMAKE) --build build/runtime --target llama-server -j 4
+	$(CMAKE) --build build/runtime --target llama-server -j $(BUILD_JOBS)
 
 runtime-vulkan: prepare
 	$(CMAKE) -S build/llama.cpp -B build/runtime-vulkan -G Ninja $(RUNTIME_FLAGS) -DGGML_VULKAN=ON
-	$(CMAKE) --build build/runtime-vulkan --target llama-server -j 4
+	$(CMAKE) --build build/runtime-vulkan --target llama-server -j $(BUILD_JOBS)
 
 model:
 	python3 scripts/download_model.py

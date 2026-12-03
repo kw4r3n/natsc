@@ -18,16 +18,17 @@ def digest(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def download():
-    if MODEL.exists():
-        if digest(MODEL) != SHA256:
-            raise RuntimeError(f"Preserving model with unexpected checksum: {MODEL}")
-        print(MODEL)
-        return
-    MODEL.parent.mkdir(parents=True, exist_ok=True)
+def download(target_path=None):
+    dest = Path(target_path) if target_path is not None else MODEL
+    if dest.exists():
+        if digest(dest) != SHA256:
+            raise RuntimeError(f"Preserving model with unexpected checksum: {dest}")
+        print(dest)
+        return dest
+    dest.parent.mkdir(parents=True, exist_ok=True)
     pending = None
     try:
-        with tempfile.NamedTemporaryFile(dir=MODEL.parent, delete=False) as target:
+        with tempfile.NamedTemporaryFile(dir=dest.parent, delete=False) as target:
             pending = Path(target.name)
             with urlopen(URL, timeout=60) as source:
                 while chunk := source.read(1024 * 1024):
@@ -36,8 +37,9 @@ def download():
                         raise RuntimeError("Downloaded model exceeds expected size")
         if digest(pending) != SHA256:
             raise RuntimeError("Downloaded model checksum mismatch")
-        pending.replace(MODEL)
-        print(MODEL)
+        pending.replace(dest)
+        print(dest)
+        return dest
     finally:
         if pending is not None:
             pending.unlink(missing_ok=True)

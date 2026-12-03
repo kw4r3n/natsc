@@ -18,9 +18,11 @@ if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
 import doctor
+import download_model
 import ensure_bazelisk
 import install_candidate_ui
 import install_runtime
+import prebuilt
 import prepare
 
 ROOT = SCRIPT_DIR.parent
@@ -125,9 +127,10 @@ def _rewrite_addon_library(template_path, library_target):
     return "".join(out).encode("utf-8")
 
 
-def collect_fcitx_natsc_files(data_home):
-    addon_template = ROOT / "data/natsc-addon.conf"
-    im_template = ROOT / "data/natsc-inputmethod.conf"
+def collect_fcitx_natsc_files(data_home, source_root=None):
+    src_root = ROOT if source_root is None else Path(source_root)
+    addon_template = src_root / "data/natsc-addon.conf"
+    im_template = src_root / "data/natsc-inputmethod.conf"
     for path in (addon_template, im_template):
         if not path.is_file():
             raise RuntimeError(f"Missing {path}")
@@ -138,16 +141,17 @@ def collect_fcitx_natsc_files(data_home):
     }
 
 
-def collect_icon_files(data_home):
+def collect_icon_files(data_home, source_root=None):
+    src_root = ROOT if source_root is None else Path(source_root)
     files = {}
     for name in ICON_NAMES:
         for size in ICON_SIZES:
-            src = ROOT / f"data/icons/{name}-{size}.png"
+            src = src_root / f"data/icons/{name}-{size}.png"
             if not src.is_file():
                 raise RuntimeError(f"Missing icon file: {src}")
             dst = data_home / f"icons/hicolor/{size}x{size}/apps/{name}.png"
             files[dst] = (src.read_bytes(), 0o644)
-        svg_src = ROOT / f"data/icons/{name}.svg"
+        svg_src = src_root / f"data/icons/{name}.svg"
         if not svg_src.is_file():
             raise RuntimeError(f"Missing icon file: {svg_src}")
         svg_dst = data_home / f"icons/hicolor/scalable/apps/{name}.svg"
@@ -155,10 +159,11 @@ def collect_icon_files(data_home):
     return files
 
 
-def collect_latin_files(data_home):
-    so_src = ROOT / "build/lexical/addon/natsclatin.so"
-    addon_src = ROOT / "latin/data/natsclatin.conf"
-    data_dir = ROOT / "build/lexical/share/fcitx5/natsc-latin"
+def collect_latin_files(data_home, source_root=None):
+    src_root = ROOT if source_root is None else Path(source_root)
+    so_src = src_root / "build/lexical/addon/natsclatin.so"
+    addon_src = src_root / "latin/data/natsclatin.conf"
+    data_dir = src_root / "build/lexical/share/fcitx5/natsc-latin"
     if not so_src.is_file() or not data_dir.is_dir():
         raise RuntimeError("Missing Natsc Latin build artifacts; run make lexical first.")
     model_files = sorted(p for p in data_dir.iterdir() if p.is_file())
@@ -173,7 +178,7 @@ def collect_latin_files(data_home):
         ),
     }
     for lang in LATIN_LANGS:
-        src = ROOT / f"latin/data/natsc-latin-{lang}.conf"
+        src = src_root / f"latin/data/natsc-latin-{lang}.conf"
         if not src.is_file():
             raise RuntimeError(f"Missing {src}")
         files[data_home / f"fcitx5/inputmethod/natsc-latin-{lang}.conf"] = (src.read_bytes(), 0o644)
@@ -182,10 +187,11 @@ def collect_latin_files(data_home):
     return files
 
 
-def collect_theme_files(data_home):
+def collect_theme_files(data_home, source_root=None):
+    src_root = ROOT if source_root is None else Path(source_root)
     files = {}
     for theme in ("natsc-light", "natsc-dark"):
-        theme_dir = ROOT / "data/themes" / theme
+        theme_dir = src_root / "data/themes" / theme
         if not theme_dir.is_dir():
             raise RuntimeError(f"Missing theme directory: {theme_dir}")
         for src in sorted(p for p in theme_dir.iterdir() if p.is_file()):
@@ -346,6 +352,63 @@ def _offer_fcitx_setup(with_latin=False, interactive=False):
     return True
 
 
+def _ensure_dependencies_and_gui_python(
+    data_home,
+    *,
+    with_candidate_ui,
+    with_latin,
+    runtime_only,
+    auto_install_deps,
+    auto_yes,
+    effective_interactive,
+):
+    report = doctor.check_all(
+        require_candidate_ui=with_candidate_ui,
+        require_latin=with_latin,
+        runtime_only=runtime_only,
+    )
+    if not report["ok"]:
+        print(doctor.format_report(report), file=sys.stderr)
+        install_cmd = report.get("install_command")
+        if auto_install_deps and install_cmd:
+            cmd_str = " ".join(install_cmd)
+            should_install = auto_yes or (
+                effective_interactive
+                and _confirm(
+                    f"\n不足している依存パッケージをインストールしますか？\n  {cmd_str}\n実行する [y/N]: ",
+                    default=False,
+                )
+            )
+            if should_install:
+                _install_distro_packages(report["distro"], install_cmd, auto_yes=auto_yes)
+                report = doctor.check_all(
+                    require_candidate_ui=with_candidate_ui,
+                    require_latin=with_latin,
+                    runtime_only=runtime_only,
+                )
+        if not report["ok"]:
+            retry_hint = "--skip-build" if not runtime_only else "--no-candidate-ui"
+            raise RuntimeError(
+                f"Missing required dependencies; install them and retry (or pass {retry_hint})."
+            )
+    if not _system_has_pyside6() and (with_candidate_ui or doctor._python_module_exists("ensurepip")):
+        return _ensure_pyside6_venv(data_home)
+    return "/usr/bin/python3"
+
+
+def _resolve_model_for_prebuilt(data_home, bundle_root, staging_dir):
+    candidates = [
+        data_home / "natsc/runtime" / install_runtime.MODEL_PATH,
+        bundle_root / install_runtime.MODEL_PATH,
+        ROOT / install_runtime.MODEL_PATH,
+    ]
+    for candidate in candidates:
+        if candidate.is_file() and not candidate.is_symlink():
+            if download_model.digest(candidate) == install_runtime.SHA256:
+                return candidate
+    return download_model.download(target_path=staging_dir / "model.gguf")
+
+
 def install_all(
     data_home,
     config_home,
@@ -363,11 +426,21 @@ def install_all(
     refresh_build=False,
     fcitx_setup=True,
     interactive=None,
+    install_mode="auto",
+    prebuilt_file=None,
+    release_version="latest",
+    release_repo=prebuilt.DEFAULT_REPO,
 ):
-    """Build (unless skipped) and install Natsc components into user XDG paths."""
+    """Install Natsc into user XDG paths from prebuilt bundles or local source build."""
     _check_not_root()
     for path in (data_home, config_home, state_home):
         validate_path(path, "XDG path")
+    if install_mode not in ("auto", "prebuilt", "from-source"):
+        raise ValueError(f"Unsupported install_mode: {install_mode!r}")
+    if prebuilt_file is not None and install_mode == "from-source":
+        raise RuntimeError("--prebuilt-file と --from-source は同時に指定できません。")
+    if skip_build and (prebuilt_file is not None or install_mode == "prebuilt"):
+        raise RuntimeError("--skip-build と --prebuilt / --prebuilt-file は同時に指定できません。")
     effective_interactive = _is_interactive() if interactive is None else bool(interactive)
 
     targets = ["build", "runtime", "model"]
@@ -376,9 +449,25 @@ def install_all(
     if with_latin:
         targets.append("lexical")
 
+    local_bundle = (ROOT / "natsc-release.json").is_file()
+    detected_target = None if (skip_build or install_mode == "from-source" or prebuilt_file is not None) else prebuilt.detect_release_target()
+
     if dry_run:
         print("[dry-run] 実行予定:")
-        if not skip_build:
+        if skip_build:
+            print("  1. 既存の build/ 成果物を使って配置（--skip-build）")
+        elif prebuilt_file is not None:
+            print(f"  1. ランタイム依存チェック（ビルドツール不要） & ローカルアーカイブ展開: {prebuilt_file}")
+            print("  2. 既定モデル検証/取得（未取得時のみ約 81 MB）")
+        elif install_mode != "from-source" and local_bundle:
+            print("  1. 展開済みビルド済みバンドル (natsc-release.json) から導入")
+            print("  2. ランタイム依存チェック & 既定モデル検証/取得")
+        elif install_mode == "prebuilt" or (install_mode == "auto" and detected_target):
+            print(f"  1. ビルド済みバイナリ取得・SHA-256 検証 (target={detected_target}, release={release_version})")
+            if install_mode == "auto":
+                print("     ※ 未公開/オフライン時は自動でソースビルドへフォールバック")
+            print("  2. ランタイム依存チェック & 既定モデル検証/取得")
+        else:
             print(f"  1. 依存チェック (candidate_ui={with_candidate_ui}, latin={with_latin})")
             print(f"  2. make {' '.join(targets)}")
         print(f"  3. ランタイム配置 -> {data_home / 'natsc/runtime'}")
@@ -399,78 +488,125 @@ def install_all(
         return {"dry_run": True, "targets": targets}
 
     gui_python = "/usr/bin/python3"
-    if not skip_build:
-        report = doctor.check_all(require_candidate_ui=with_candidate_ui, require_latin=with_latin)
-        if not report["ok"]:
-            print(doctor.format_report(report), file=sys.stderr)
-            install_cmd = report.get("install_command")
-            if auto_install_deps and install_cmd:
-                cmd_str = " ".join(install_cmd)
-                should_install = auto_yes or (
-                    effective_interactive
-                    and _confirm(
-                        f"\n不足している依存パッケージをインストールしますか？\n  {cmd_str}\n実行する [y/N]: ",
-                        default=False,
+    with tempfile.TemporaryDirectory(prefix="natsc-install-") as work_tmp:
+        work_tmp_path = Path(work_tmp)
+        artifact_root = ROOT
+        model_override = None
+        used_mode = "skip-build" if skip_build else "from-source"
+
+        if not skip_build:
+            bundle_root = None
+            if prebuilt_file is not None:
+                bundle_root, _meta = prebuilt.extract_local_bundle(prebuilt_file, work_tmp_path / "bundle")
+            elif install_mode != "from-source" and local_bundle:
+                prebuilt.load_bundle_metadata(ROOT)
+                bundle_root = ROOT
+            elif install_mode in ("auto", "prebuilt"):
+                if detected_target is None:
+                    if install_mode == "prebuilt":
+                        raise RuntimeError(
+                            "お使いの環境には対応するビルド済みバイナリがありません。`--from-source` でソースビルドを試してください。"
+                        )
+                else:
+                    try:
+                        print(f"ビルド済みバイナリ ({detected_target}) を取得しています...")
+                        bundle_root, _meta = prebuilt.download_release_bundle(
+                            detected_target,
+                            work_tmp_path,
+                            repo=release_repo,
+                            version=release_version,
+                        )
+                    except RuntimeError as exc:
+                        if install_mode == "prebuilt":
+                            raise
+                        print(
+                            f"[案内] ビルド済みバイナリの取得をスキップし、ソースからビルドします: {exc}"
+                        )
+
+            if bundle_root is not None:
+                used_mode = "prebuilt"
+                artifact_root = bundle_root
+                if with_latin and not (artifact_root / "build/lexical/addon/natsclatin.so").is_file():
+                    raise RuntimeError(
+                        "このビルド済みバンドルには Natsc Latin が含まれていません。`--from-source` を指定するか `--with-latin` を外してください。"
                     )
+                gui_python = _ensure_dependencies_and_gui_python(
+                    data_home,
+                    with_candidate_ui=with_candidate_ui,
+                    with_latin=with_latin,
+                    runtime_only=True,
+                    auto_install_deps=auto_install_deps,
+                    auto_yes=auto_yes,
+                    effective_interactive=effective_interactive,
                 )
-                if should_install:
-                    _install_distro_packages(report["distro"], install_cmd, auto_yes=auto_yes)
-                    report = doctor.check_all(
-                        require_candidate_ui=with_candidate_ui,
-                        require_latin=with_latin,
+                model_override = _resolve_model_for_prebuilt(data_home, artifact_root, work_tmp_path)
+            else:
+                used_mode = "from-source"
+                gui_python = _ensure_dependencies_and_gui_python(
+                    data_home,
+                    with_candidate_ui=with_candidate_ui,
+                    with_latin=with_latin,
+                    runtime_only=False,
+                    auto_install_deps=auto_install_deps,
+                    auto_yes=auto_yes,
+                    effective_interactive=effective_interactive,
+                )
+                bazelisk_bin = ensure_bazelisk.ensure_bazelisk(ROOT)
+                make_env = os.environ.copy()
+                make_env["BAZELISK"] = bazelisk_bin
+                for var in (
+                    "ANDROID_HOME",
+                    "ANDROID_SDK_ROOT",
+                    "ANDROID_NDK_HOME",
+                    "ANDROID_NDK_ROOT",
+                    "ANDROID_NDK_LATEST_HOME",
+                ):
+                    make_env.pop(var, None)
+                if prepare.is_stale(ROOT):
+                    should_refresh = refresh_build or auto_yes or (
+                        effective_interactive
+                        and _confirm(
+                            "\nソース・パッチが更新されています。既存の build/ ソースを退避して再準備しますか？ [Y/n]: ",
+                            default=True,
+                        )
                     )
-            if not report["ok"]:
-                raise RuntimeError(
-                    "Missing required dependencies; install them and retry (or pass --skip-build)."
-                )
-        if not _system_has_pyside6() and (with_candidate_ui or doctor._python_module_exists("ensurepip")):
-            gui_python = _ensure_pyside6_venv(data_home)
-        bazelisk_bin = ensure_bazelisk.ensure_bazelisk(ROOT)
-        make_env = os.environ.copy()
-        make_env["BAZELISK"] = bazelisk_bin
-        for var in (
-            "ANDROID_HOME",
-            "ANDROID_SDK_ROOT",
-            "ANDROID_NDK_HOME",
-            "ANDROID_NDK_ROOT",
-            "ANDROID_NDK_LATEST_HOME",
-        ):
-            make_env.pop(var, None)
-        if prepare.is_stale(ROOT):
-            should_refresh = refresh_build or auto_yes or (
-                effective_interactive
-                and _confirm(
-                    "\nソース・パッチが更新されています。既存の build/ ソースを退避して再準備しますか？ [Y/n]: ",
-                    default=True,
-                )
-            )
-            if should_refresh:
-                make_env["NATSC_REFRESH_BUILD"] = "1"
-        subprocess.run(["make", *targets], cwd=ROOT, env=make_env, check=True)
-    elif not _system_has_pyside6():
-        venv_dir = data_home / "natsc/venv"
-        venv_python = venv_dir / "bin/python3"
-        if not venv_dir.is_symlink() and not venv_python.parent.is_symlink() and venv_python.is_file():
-            gui_python = str(venv_python)
+                    if should_refresh:
+                        make_env["NATSC_REFRESH_BUILD"] = "1"
+                subprocess.run(["make", *targets], cwd=ROOT, env=make_env, check=True)
+        elif not _system_has_pyside6():
+            venv_dir = data_home / "natsc/venv"
+            venv_python = venv_dir / "bin/python3"
+            if not venv_dir.is_symlink() and not venv_python.parent.is_symlink() and venv_python.is_file():
+                gui_python = str(venv_python)
 
-    # Validate staged sources and destination symlinks before writing.
-    files_to_publish = {}
-    files_to_publish.update(collect_fcitx_natsc_files(data_home))
-    if with_icons:
-        files_to_publish.update(collect_icon_files(data_home))
-    if with_latin:
-        files_to_publish.update(collect_latin_files(data_home))
-    if with_themes:
-        files_to_publish.update(collect_theme_files(data_home))
+        # Validate staged sources and destination symlinks before writing.
+        files_to_publish = {}
+        files_to_publish.update(collect_fcitx_natsc_files(data_home, source_root=artifact_root))
+        if with_icons:
+            files_to_publish.update(collect_icon_files(data_home, source_root=artifact_root))
+        if with_latin:
+            files_to_publish.update(collect_latin_files(data_home, source_root=artifact_root))
+        if with_themes:
+            files_to_publish.update(collect_theme_files(data_home, source_root=artifact_root))
 
-    runtime_dir, inference_unit = install_runtime.install(data_home, config_home, gui_python=gui_python)
-    backup_dir = publish_files(files_to_publish, state_home, backup_prefix="install")
-
-    candidate_result = None
-    if with_candidate_ui:
-        candidate_result = install_candidate_ui.install(
-            data_home, config_home, state_home, python_executable=gui_python
+        runtime_dir, inference_unit = install_runtime.install(
+            data_home,
+            config_home,
+            gui_python=gui_python,
+            source_root=artifact_root,
+            model_path=model_override,
         )
+        backup_dir = publish_files(files_to_publish, state_home, backup_prefix="install")
+
+        candidate_result = None
+        if with_candidate_ui:
+            candidate_result = install_candidate_ui.install(
+                data_home,
+                config_home,
+                state_home,
+                python_executable=gui_python,
+                source_root=artifact_root,
+            )
 
     if with_icons:
         _run_icon_cache(data_home)
@@ -483,6 +619,7 @@ def install_all(
         services_ok = _manage_services(units, "start")
 
     print("\nNatsc のインストールが完了しました。")
+    print(f"  導入方式: {used_mode}")
     print(f"  ランタイム: {runtime_dir}")
     print(f"  推論サービス: {inference_unit}")
     print(f"  バックアップ: {backup_dir}")
@@ -508,6 +645,7 @@ def install_all(
             print("  2. Fcitx 設定から入力方式に「Natsc」を追加してください（既定 IME は自動変更しません）。")
     return {
         "dry_run": False,
+        "mode": used_mode,
         "runtime": runtime_dir,
         "backup": backup_dir,
         "candidate_ui": candidate_result,
@@ -669,6 +807,19 @@ def build_parser():
         target.add_argument("--no-icons", action="store_true", help="Skip Natsc hicolor icons", **default_kwargs)
         target.add_argument("--no-services", action="store_true", help="Skip systemd --user service enable/restart", **default_kwargs)
         target.add_argument("--skip-build", action="store_true", help="Install from existing build/ outputs without building", **default_kwargs)
+        target.add_argument("--prebuilt", action="store_true", help="Require prebuilt binary install from GitHub Releases", **default_kwargs)
+        target.add_argument("--from-source", action="store_true", help="Force local source build instead of prebuilt binaries", **default_kwargs)
+        target.add_argument("--prebuilt-file", type=Path, help="Install from a local natsc-<target>.tar.gz archive", **default_kwargs)
+        target.add_argument(
+            "--release-version",
+            help="GitHub Release tag (default: latest)",
+            **({"default": "latest"} if not suppress_defaults else default_kwargs),
+        )
+        target.add_argument(
+            "--release-repo",
+            help=argparse.SUPPRESS,
+            **({"default": prebuilt.DEFAULT_REPO} if not suppress_defaults else default_kwargs),
+        )
         target.add_argument("--dry-run", action="store_true", help="Show planned actions without writing files", **default_kwargs)
         target.add_argument("-y", "--yes", action="store_true", dest="auto_yes", help="Accept dependency/build-refresh prompts automatically", **default_kwargs)
         target.add_argument("--no-install-deps", action="store_true", help="Do not offer automatic OS dependency installation", **default_kwargs)
@@ -705,6 +856,9 @@ def main(argv=None):
                 dry_run=args.dry_run,
             )
         else:
+            if args.prebuilt and args.from_source:
+                raise RuntimeError("--prebuilt と --from-source は同時に指定できません。")
+            install_mode = "from-source" if args.from_source else ("prebuilt" if args.prebuilt else "auto")
             install_all(
                 data_home,
                 config_home,
@@ -720,6 +874,10 @@ def main(argv=None):
                 auto_yes=args.auto_yes,
                 refresh_build=args.refresh_build,
                 fcitx_setup=not args.no_fcitx_setup,
+                install_mode=install_mode,
+                prebuilt_file=args.prebuilt_file,
+                release_version=args.release_version,
+                release_repo=args.release_repo,
             )
     except RuntimeError as exc:
         print(f"[エラー] {exc}", file=sys.stderr)

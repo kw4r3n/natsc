@@ -14,6 +14,7 @@ if str(SCRIPTS) not in sys.path:
 import install as unified_installer
 import install_candidate_ui
 import install_runtime
+import prebuilt
 
 
 class UnifiedInstallTests(unittest.TestCase):
@@ -32,6 +33,8 @@ class UnifiedInstallTests(unittest.TestCase):
         patch.object(install_runtime, "ROOT", self.source).start()
         patch.object(install_candidate_ui, "ROOT", self.source).start()
         patch.object(install_runtime, "SHA256", hashlib.sha256(b"model").hexdigest()).start()
+        patch.object(unified_installer.download_model, "SHA256", hashlib.sha256(b"model").hexdigest()).start()
+        patch.object(prebuilt, "detect_release_target", return_value=None).start()
 
         # Populate runtime source fixtures
         for rel in install_runtime.FILES:
@@ -279,11 +282,18 @@ class UnifiedInstallTests(unittest.TestCase):
         self.assertTrue(u.with_classicui)
         self.assertTrue(u.dry_run)
 
-        flags = parser.parse_args(["-y", "--no-install-deps", "--no-fcitx-setup", "--refresh-build"])
+        flags = parser.parse_args(
+            ["-y", "--no-install-deps", "--no-fcitx-setup", "--refresh-build", "--from-source"]
+        )
         self.assertTrue(flags.auto_yes)
         self.assertTrue(flags.no_install_deps)
         self.assertTrue(flags.no_fcitx_setup)
         self.assertTrue(flags.refresh_build)
+        self.assertTrue(flags.from_source)
+
+        pre_sub = parser.parse_args(["install", "--prebuilt", "--release-version", "v0.1.0"])
+        self.assertTrue(pre_sub.prebuilt)
+        self.assertEqual(pre_sub.release_version, "v0.1.0")
 
     def test_rejects_root_execution(self):
         with patch.object(unified_installer.os, "geteuid", return_value=0):
@@ -505,6 +515,87 @@ class UnifiedInstallTests(unittest.TestCase):
         self.assertFalse(handled_no)
         run_mock.assert_not_called()
         popen_mock.assert_not_called()
+
+    def test_prebuilt_file_install_and_auto_fallback_to_source(self):
+        # Package a real bundle from fixture source tree (after writing minimal support files).
+        for rel in (
+            "install.sh",
+            "scripts/install.py",
+            "scripts/install_runtime.py",
+            "scripts/install_candidate_ui.py",
+            "scripts/doctor.py",
+            "scripts/prepare.py",
+            "scripts/ensure_bazelisk.py",
+            "scripts/prebuilt.py",
+        ):
+            p = self.source / rel
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text("# stub\n")
+            p.chmod(0o755)
+        bundle_file = self.root / "natsc-arch-x86_64.tar.gz"
+        prebuilt.package_bundle(self.source, bundle_file, target="arch-x86_64", version="v0.1.0")
+
+        ok_runtime_report = {
+            "ok": True,
+            "distro": "arch",
+            "runtime_only": True,
+            "groups": {"core": []},
+            "missing_required": [],
+            "missing_optional": [],
+            "missing_groups": [],
+            "install_command": None,
+            "hints": {},
+        }
+        model_stage = self.root / "downloaded.gguf"
+        model_stage.write_bytes(b"model")
+
+        with (
+            patch.object(unified_installer.doctor, "check_all", return_value=ok_runtime_report) as check_mock,
+            patch.object(unified_installer, "_system_has_pyside6", return_value=True),
+            patch.object(unified_installer.download_model, "download", return_value=model_stage),
+            patch.object(unified_installer.subprocess, "run") as run_mock,
+        ):
+            res = unified_installer.install_all(
+                self.data,
+                self.config,
+                self.state,
+                with_latin=True,
+                with_themes=True,
+                with_icons=False,
+                enable_services=False,
+                fcitx_setup=False,
+                interactive=False,
+                prebuilt_file=bundle_file,
+            )
+        self.assertEqual(res["mode"], "prebuilt")
+        check_mock.assert_called_once_with(require_candidate_ui=True, require_latin=True, runtime_only=True)
+        run_mock.assert_not_called()
+        self.assertTrue((self.data / "natsc/runtime/lib/natsc.so").is_file())
+        self.assertTrue((self.data / "natsc/latin/natsclatin.so").is_file())
+
+        # Re-run in auto mode when download fails -> cleanly falls back to source build.
+        ok_build_report = {**ok_runtime_report, "runtime_only": False}
+        with (
+            patch.object(prebuilt, "detect_release_target", return_value="arch-x86_64"),
+            patch.object(prebuilt, "download_release_bundle", side_effect=RuntimeError("HTTP 404")),
+            patch.object(unified_installer.doctor, "check_all", return_value=ok_build_report) as check_mock2,
+            patch.object(unified_installer, "_system_has_pyside6", return_value=True),
+            patch.object(unified_installer.ensure_bazelisk, "ensure_bazelisk", return_value="/tmp/bazelisk"),
+            patch.object(unified_installer.prepare, "is_stale", return_value=False),
+            patch.object(unified_installer.subprocess, "run") as run_mock2,
+        ):
+            res2 = unified_installer.install_all(
+                self.data,
+                self.config,
+                self.state,
+                enable_services=False,
+                with_icons=False,
+                fcitx_setup=False,
+                interactive=False,
+            )
+        self.assertEqual(res2["mode"], "from-source")
+        check_mock2.assert_called_once_with(require_candidate_ui=True, require_latin=False, runtime_only=False)
+        self.assertEqual(run_mock2.call_args.args[0], ["make", "build", "runtime", "model", "candidate-ui"])
 
 
 if __name__ == "__main__":

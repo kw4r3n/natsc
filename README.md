@@ -13,19 +13,22 @@ Linux の Fcitx 5 上で動作する、Mozc ベースのローカル AI ライ�
 
 ## クイックスタート
 
-ユーザー領域へ一括で導入するインストーラーを用意しています（`sudo ./install.sh` ではなく、必ず通常ユーザーで実行してください。詳細な依存関係や手動配置は[ビルドとインストール](docs/setup.md)を参照してください）。
+GitHub Releases のビルド済みバイナリ（Ubuntu 24.04 / Debian 13 / Fedora / Arch 系 / openSUSE Tumbleweed の x86_64 に対応）があれば、ソースビルド不要で **1 分前後**で導入できます（`sudo` 付きでは実行せず、通常ユーザーで実行してください。詳細な依存関係や手動配置は[ビルドとインストール](docs/setup.md)を参照してください）。
 
 ```sh
-./install.sh
+curl -fsSL https://raw.githubusercontent.com/kw4r3n/natsc/main/install.sh | sh
 ```
 
-または `make install` を実行します（Arch 系・Debian / Ubuntu 系・Fedora 系・openSUSE 系に対応）。依存パッケージのチェック（不足時はディストリ別の導入コマンド提示および対話での自動インストール）、Bazelisk・既定モデルの検証付き取得、ビルド、ユーザー領域配置、Fcitx 定義・アイコン・Qt Quick 候補パネル・サービス有効化までを一括で行います（`lrelease` が `/usr/lib/qt6/bin/lrelease` 等にある場合も自動検出します）。
+リポジトリから実行する場合も `./install.sh`（または `make install`）を実行すると、対応環境ではビルド済みバイナリの取得を自動試行し、未公開・オフライン・非対応環境では自動でソースビルドへ切り替わります。ソースビルドを明示する場合は `./install.sh --from-source` を指定してください。
+
+導入時には依存パッケージのチェック（不足時はディストリ別の導入コマンド提示および対話での自動インストール）、既定モデルの SHA-256 検証付き取得、ユーザー領域配置、Fcitx 定義・アイコン・Qt Quick 候補パネル・サービス有効化までを一括で行います。
 
 導入完了時に対話確認で「y」を選ぶと **Fcitx 5 の再起動と設定画面の起動**まで進めます（既定 IME の自動切り替えや既存の Mozc データの変更は行いません）。
 
-- **事前に不足パッケージだけ確認する場合**: `make doctor`（外国語補完も含める場合は `python3 scripts/doctor.py --latin`）を実行します。
-- **外国語補完（Natsc Latin）や Classic UI テーマも同時に入れる場合**: `./install.sh --with-latin --with-themes` を実行します。
-- **処理内容だけ先に確認する場合**: `./install.sh --dry-run` を実行します。
+- **事前に不足パッケージだけ確認する場合**: `make doctor`（ビルド済みバイナリ用の最小ランタイム依存のみ見る場合は `python3 scripts/doctor.py --runtime-only`、外国語補完も含める場合は `--latin`）
+- **外国語補完（Natsc Latin）や Classic UI テーマも同時に入れる場合**: `./install.sh --with-latin --with-themes`
+- **処理内容だけ先に確認する場合**: `./install.sh --dry-run`
+- **ローカルのリリースアーカイブから入れる場合**: `./install.sh --prebuilt-file path/to/natsc-<target>.tar.gz`
 - **サービスを使わずにローカル推論だけ試す場合**: `make build runtime model` の後、`python3 scripts/run_local.py` で起動できます（推論未起動でも Mozc のライブ変換は動作します）。
 - **削除する場合**: `make uninstall`（または `./install.sh uninstall`）で配置ファイルとサービスを削除できます（設定・辞書・学習データは保護されます）。
 

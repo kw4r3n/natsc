@@ -128,6 +128,77 @@ DISTRO_PACKAGES = {
     },
 }
 
+DISTRO_RUNTIME_PACKAGES = {
+    "arch": {
+        "core": ["python", "fcitx5", "libutf8proc", "sqlite", "qt6-base"],
+        "candidate_ui": ["wayland", "pyside6", "python-gobject", "qt6-declarative"],
+        "dictionary_gui": ["pyside6", "gtk3"],
+        "latin": ["hunspell"],
+    },
+    "debian": {
+        "core": [
+            "python3",
+            "fcitx5",
+            "libutf8proc3",
+            "libsqlite3-0",
+            "libqt6widgets6t64",
+            "libqt6dbus6t64",
+            "libgomp1",
+        ],
+        "candidate_ui": [
+            "libwayland-client0",
+            "python3-pyside6.qtquick",
+            "python3-pyside6.qtwidgets",
+            "python3-gi",
+            "qml6-module-qtquick-controls",
+        ],
+        "dictionary_gui": [
+            "python3-pyside6.qtwidgets",
+            "python3-pyside6.qtdbus",
+            "libgtk-3-bin",
+        ],
+        "latin": ["libhunspell-1.7-0"],
+    },
+    "fedora": {
+        "core": [
+            "python3",
+            "fcitx5",
+            "utf8proc",
+            "sqlite-libs",
+            "qt6-qtbase",
+            "qt6-qtbase-gui",
+            "libgomp",
+        ],
+        "candidate_ui": [
+            "libwayland-client",
+            "python3-pyside6",
+            "python3-gobject",
+            "qt6-qtdeclarative",
+        ],
+        "dictionary_gui": ["python3-pyside6", "gtk3"],
+        "latin": ["hunspell"],
+    },
+    "opensuse": {
+        "core": [
+            "python3",
+            "fcitx5",
+            "libutf8proc3",
+            "libsqlite3-0",
+            "libQt6Widgets6",
+            "libQt6DBus6",
+            "libgomp1",
+        ],
+        "candidate_ui": [
+            "libwayland-client0",
+            "python3-pyside6",
+            "python3-gobject",
+            "qt6-declarative-imports",
+        ],
+        "dictionary_gui": ["python3-pyside6", "gtk3-tools"],
+        "latin": ["libhunspell-1_7-0"],
+    },
+}
+
 
 def detect_distro(os_release_text=None):
     """Return 'arch', 'debian', 'fedora', 'opensuse', or 'unknown' from os-release contents."""
@@ -216,14 +287,15 @@ def _venv_python_module_exists(venv_python, module_name):
     )
 
 
-def build_install_command(distro, groups, *, debian_apt_pyside6=True):
+def build_install_command(distro, groups, *, debian_apt_pyside6=True, runtime_only=False):
     """Return a single deduplicated distro package install command list, or None."""
-    if distro not in DISTRO_PACKAGES or not groups:
+    table = DISTRO_RUNTIME_PACKAGES if runtime_only else DISTRO_PACKAGES
+    if distro not in table or not groups:
         return None
     packages = []
     seen = set()
     for group in groups:
-        for pkg in DISTRO_PACKAGES[distro].get(group, ()):
+        for pkg in table[distro].get(group, ()):
             if distro == "debian" and not debian_apt_pyside6 and pkg.startswith("python3-pyside6."):
                 continue
             if pkg not in seen:
@@ -239,6 +311,44 @@ def build_install_command(distro, groups, *, debian_apt_pyside6=True):
     if not packages:
         return None
     return [*DISTRO_CMD_PREFIX[distro], *packages]
+
+
+def _list_shared_libraries():
+    ldconfig = shutil.which("ldconfig") or next(
+        (cand for cand in ("/sbin/ldconfig", "/usr/sbin/ldconfig") if os.access(cand, os.X_OK)),
+        None,
+    )
+    names = set()
+    if ldconfig:
+        res = subprocess.run(
+            [ldconfig, "-p"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if res.returncode == 0:
+            for line in res.stdout.splitlines():
+                stripped = line.strip()
+                if " => " in stripped:
+                    names.add(stripped.split(" ", 1)[0])
+    if not names:
+        for libdir in (
+            Path("/usr/lib"),
+            Path("/usr/lib64"),
+            Path("/usr/lib/x86_64-linux-gnu"),
+            Path("/lib"),
+            Path("/lib64"),
+            Path("/lib/x86_64-linux-gnu"),
+        ):
+            if libdir.is_dir():
+                for entry in libdir.glob("*.so*"):
+                    names.add(entry.name)
+    return names
+
+
+def _shared_library_exists(soname_prefix, cached_libs=None):
+    libs = _list_shared_libraries() if cached_libs is None else cached_libs
+    return any(name == soname_prefix or name.startswith(soname_prefix) for name in libs)
 
 
 def _pkg_config_exists(pkg):
@@ -272,7 +382,7 @@ def _item(name, kind, ok, detail, required):
     }
 
 
-def check_all(require_candidate_ui=True, require_latin=False):
+def check_all(require_candidate_ui=True, require_latin=False, runtime_only=False):
     """Run dependency checks and return a structured report dictionary."""
     distro = detect_distro()
     cxx_env = os.environ.get("CXX")
@@ -287,59 +397,78 @@ def check_all(require_candidate_ui=True, require_latin=False):
             True,
         ),
     ]
-    command_groups = [
-        ("git", ["git"]),
-        ("c++-compiler", [cxx_env] if cxx_env else ["c++", "g++", "clang++"]),
-        ("make", ["make"]),
-        ("pkg-config", ["pkg-config"]),
-        ("cmake", ["cmake"]),
-        ("ninja", ["ninja"]),
-    ]
-    for label, candidates in command_groups:
-        path = _find_any_command(candidates)
-        core_items.append(_item(label, "command", path is not None, path or "not found", True))
-
-    bazelisk_path, bazelisk_override = ensure_bazelisk.find_bazelisk(which_fn=shutil.which)
-    if bazelisk_path is not None:
-        core_items.append(_item("bazelisk", "command", True, bazelisk_path, True))
-    elif bazelisk_override:
-        core_items.append(_item("bazelisk", "command", False, f"not found ({bazelisk_env})", True))
-    elif ensure_bazelisk.arch_spec() is not None:
-        core_items.append(
-            _item(
-                "bazelisk",
-                "command",
-                True,
-                f"auto-download on build ({ensure_bazelisk.VERSION})",
-                False,
-            )
-        )
+    cached_libs = _list_shared_libraries() if runtime_only else None
+    if runtime_only:
+        fcitx5_path = _find_any_command(["fcitx5"])
+        core_items.append(_item("fcitx5", "command", fcitx5_path is not None, fcitx5_path or "not found", True))
+        for soname in (
+            "libFcitx5Core.so.7",
+            "libFcitx5Config.so.6",
+            "libFcitx5Utils.so.2",
+            "libutf8proc.so",
+            "libsqlite3.so.0",
+            "libQt6Core.so.6",
+            "libQt6Gui.so.6",
+            "libQt6Widgets.so.6",
+            "libQt6DBus.so.6",
+            "libgomp.so.1",
+        ):
+            found = _shared_library_exists(soname, cached_libs)
+            core_items.append(_item(soname, "shared-lib", found, "found" if found else "missing", True))
     else:
-        core_items.append(
-            _item(
-                "bazelisk",
-                "command",
-                False,
-                "not found (unsupported arch for auto-download)",
-                True,
+        command_groups = [
+            ("git", ["git"]),
+            ("c++-compiler", [cxx_env] if cxx_env else ["c++", "g++", "clang++"]),
+            ("make", ["make"]),
+            ("pkg-config", ["pkg-config"]),
+            ("cmake", ["cmake"]),
+            ("ninja", ["ninja"]),
+        ]
+        for label, candidates in command_groups:
+            path = _find_any_command(candidates)
+            core_items.append(_item(label, "command", path is not None, path or "not found", True))
+
+        bazelisk_path, bazelisk_override = ensure_bazelisk.find_bazelisk(which_fn=shutil.which)
+        if bazelisk_path is not None:
+            core_items.append(_item("bazelisk", "command", True, bazelisk_path, True))
+        elif bazelisk_override:
+            core_items.append(_item("bazelisk", "command", False, f"not found ({bazelisk_env})", True))
+        elif ensure_bazelisk.arch_spec() is not None:
+            core_items.append(
+                _item(
+                    "bazelisk",
+                    "command",
+                    True,
+                    f"auto-download on build ({ensure_bazelisk.VERSION})",
+                    False,
+                )
             )
-        )
+        else:
+            core_items.append(
+                _item(
+                    "bazelisk",
+                    "command",
+                    False,
+                    "not found (unsupported arch for auto-download)",
+                    True,
+                )
+            )
 
-    lrelease_path = _find_lrelease()
-    core_items.append(_item("lrelease", "command", lrelease_path is not None, lrelease_path or "not found", True))
+        lrelease_path = _find_lrelease()
+        core_items.append(_item("lrelease", "command", lrelease_path is not None, lrelease_path or "not found", True))
 
-    for pkg in (
-        "Fcitx5Core",
-        "Fcitx5Module",
-        "libutf8proc",
-        "sqlite3",
-        "Qt6Core",
-        "Qt6Gui",
-        "Qt6Widgets",
-        "Qt6DBus",
-    ):
-        found = _pkg_config_exists(pkg)
-        core_items.append(_item(pkg, "pkg-config", found, "found" if found else "missing", True))
+        for pkg in (
+            "Fcitx5Core",
+            "Fcitx5Module",
+            "libutf8proc",
+            "sqlite3",
+            "Qt6Core",
+            "Qt6Gui",
+            "Qt6Widgets",
+            "Qt6DBus",
+        ):
+            found = _pkg_config_exists(pkg)
+            core_items.append(_item(pkg, "pkg-config", found, "found" if found else "missing", True))
 
     debian_apt_pyside6 = True if distro != "debian" else _apt_has_package("python3-pyside6.qtquick")
     venv_python = _natsc_venv_python()
@@ -362,27 +491,41 @@ def check_all(require_candidate_ui=True, require_latin=False):
             )
         return _item(mod, "python-module", False, "missing", required)
 
-    wayland_scanner = _find_any_command(["wayland-scanner"])
-    wayland_client = _pkg_config_exists("wayland-client")
     gi_ok = _python_module_exists("gi")
-    candidate_items = [
-        _item(
-            "wayland-scanner",
-            "command",
-            wayland_scanner is not None,
-            wayland_scanner or "not found",
-            require_candidate_ui,
-        ),
-        _item(
-            "wayland-client",
-            "pkg-config",
-            wayland_client,
-            "found" if wayland_client else "missing",
-            require_candidate_ui,
-        ),
-        *(check_pyside6_module(mod, require_candidate_ui) for mod in ("PySide6", "PySide6.QtQuick", "PySide6.QtWidgets")),
-        _item("gi", "python-module", gi_ok, "found" if gi_ok else "missing", require_candidate_ui),
-    ]
+    if runtime_only:
+        wayland_runtime = _shared_library_exists("libwayland-client.so.0", cached_libs)
+        candidate_items = [
+            _item(
+                "libwayland-client.so.0",
+                "shared-lib",
+                wayland_runtime,
+                "found" if wayland_runtime else "missing",
+                require_candidate_ui,
+            ),
+            *(check_pyside6_module(mod, require_candidate_ui) for mod in ("PySide6", "PySide6.QtQuick", "PySide6.QtWidgets")),
+            _item("gi", "python-module", gi_ok, "found" if gi_ok else "missing", require_candidate_ui),
+        ]
+    else:
+        wayland_scanner = _find_any_command(["wayland-scanner"])
+        wayland_client = _pkg_config_exists("wayland-client")
+        candidate_items = [
+            _item(
+                "wayland-scanner",
+                "command",
+                wayland_scanner is not None,
+                wayland_scanner or "not found",
+                require_candidate_ui,
+            ),
+            _item(
+                "wayland-client",
+                "pkg-config",
+                wayland_client,
+                "found" if wayland_client else "missing",
+                require_candidate_ui,
+            ),
+            *(check_pyside6_module(mod, require_candidate_ui) for mod in ("PySide6", "PySide6.QtQuick", "PySide6.QtWidgets")),
+            _item("gi", "python-module", gi_ok, "found" if gi_ok else "missing", require_candidate_ui),
+        ]
 
     gtk_launch = _find_any_command(["gtk-launch"])
     dict_items = [
@@ -411,10 +554,16 @@ def check_all(require_candidate_ui=True, require_latin=False):
             )
         )
 
-    hunspell_ok = _pkg_config_exists("hunspell")
-    latin_items = [
-        _item("hunspell", "pkg-config", hunspell_ok, "found" if hunspell_ok else "missing", require_latin),
-    ]
+    if runtime_only:
+        hunspell_ok = _shared_library_exists("libhunspell-", cached_libs)
+        latin_items = [
+            _item("libhunspell", "shared-lib", hunspell_ok, "found" if hunspell_ok else "missing", require_latin),
+        ]
+    else:
+        hunspell_ok = _pkg_config_exists("hunspell")
+        latin_items = [
+            _item("hunspell", "pkg-config", hunspell_ok, "found" if hunspell_ok else "missing", require_latin),
+        ]
 
     runtime_items = []
     for cmd in ("fcitx5", "systemctl"):
@@ -447,28 +596,33 @@ def check_all(require_candidate_ui=True, require_latin=False):
     return {
         "ok": len(missing_required) == 0,
         "distro": distro,
+        "runtime_only": bool(runtime_only),
         "groups": groups,
         "missing_required": missing_required,
         "missing_optional": missing_optional,
         "missing_groups": missing_groups,
         "needs_pyside6_venv": needs_pyside6_venv,
         "install_command": build_install_command(
-            distro, missing_groups, debian_apt_pyside6=debian_apt_pyside6
+            distro, missing_groups, debian_apt_pyside6=debian_apt_pyside6, runtime_only=runtime_only
         ),
-        "hints": _build_hints(distro, missing_groups, debian_apt_pyside6=debian_apt_pyside6),
+        "hints": _build_hints(
+            distro, missing_groups, debian_apt_pyside6=debian_apt_pyside6, runtime_only=runtime_only
+        ),
     }
 
 
-def _build_hints(distro, missing_groups, *, debian_apt_pyside6=True):
+def _build_hints(distro, missing_groups, *, debian_apt_pyside6=True, runtime_only=False):
     if not missing_groups:
         return {}
-    targets = [distro] if distro in DISTRO_PACKAGES else ["arch", "debian", "fedora", "opensuse"]
+    table = DISTRO_RUNTIME_PACKAGES if runtime_only else DISTRO_PACKAGES
+    targets = [distro] if distro in table else ["arch", "debian", "fedora", "opensuse"]
     hints = {}
     for name in targets:
         cmd = build_install_command(
             name,
             missing_groups,
             debian_apt_pyside6=(debian_apt_pyside6 if name == "debian" and distro == "debian" else True),
+            runtime_only=runtime_only,
         )
         if cmd:
             hints[name] = [" ".join(cmd)]
@@ -476,9 +630,10 @@ def _build_hints(distro, missing_groups, *, debian_apt_pyside6=True):
 
 
 def format_report(report):
-    lines = [f"Natsc 依存チェック (distro: {report['distro']})"]
+    mode = "ランタイムのみ" if report.get("runtime_only") else "ビルド＋ランタイム"
+    lines = [f"Natsc 依存チェック (distro: {report['distro']}, mode: {mode})"]
     labels = {
-        "core": "基本ビルド",
+        "core": "基本依存",
         "candidate_ui": "Qt Quick 候補パネル",
         "dictionary_gui": "ユーザー辞書 GUI（任意）",
         "latin": "外国語補完 Natsc Latin",
@@ -493,7 +648,7 @@ def format_report(report):
                 mark = "NG  "
             else:
                 mark = "SKIP"
-            lines.append(f"  {mark} {item['name']:18s} ({item['detail']})")
+            lines.append(f"  {mark} {item['name']:24s} ({item['detail']})")
 
     if report["hints"]:
         lines.append("\n不足している依存の導入例:")
@@ -519,11 +674,17 @@ def main(argv=None):
         action="store_true",
         help="Treat Qt Quick candidate panel dependencies as optional",
     )
+    parser.add_argument(
+        "--runtime-only",
+        action="store_true",
+        help="Check runtime dependencies only (for prebuilt binary installs)",
+    )
     parser.add_argument("--json", action="store_true", help="Output JSON report")
     args = parser.parse_args(argv)
     report = check_all(
         require_candidate_ui=not args.no_candidate_ui,
         require_latin=args.latin,
+        runtime_only=args.runtime_only,
     )
     if args.json:
         print(json.dumps(report, ensure_ascii=False, indent=2))

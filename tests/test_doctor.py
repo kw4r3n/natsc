@@ -178,6 +178,44 @@ class DoctorTests(unittest.TestCase):
         self.assertEqual(parsed["distro"], "fedora")
         self.assertIn("core", parsed["groups"])
 
+    def test_runtime_only_mode_avoids_compilers_and_dev_headers(self):
+        fake_libs = {
+            "libFcitx5Core.so.7",
+            "libFcitx5Config.so.6",
+            "libFcitx5Utils.so.2",
+            "libutf8proc.so.3",
+            "libsqlite3.so.0",
+            "libQt6Core.so.6",
+            "libQt6Gui.so.6",
+            "libQt6Widgets.so.6",
+            "libQt6DBus.so.6",
+            "libgomp.so.1",
+            "libwayland-client.so.0",
+            "libhunspell-1.7.so.0",
+        }
+        with (
+            patch.object(doctor, "detect_distro", return_value="fedora"),
+            patch.object(doctor.shutil, "which", side_effect=lambda name: f"/usr/bin/{name}" if name in ("fcitx5", "systemctl", "gtk-launch") else None),
+            patch.object(doctor, "_list_shared_libraries", return_value=fake_libs),
+            patch.object(doctor, "_python_module_exists", return_value=True),
+        ):
+            report = doctor.check_all(require_candidate_ui=True, require_latin=True, runtime_only=True)
+        self.assertTrue(report["ok"])
+        self.assertTrue(report["runtime_only"])
+
+        with (
+            patch.object(doctor, "detect_distro", return_value="arch"),
+            patch.object(doctor.shutil, "which", return_value=None),
+            patch.object(doctor, "_list_shared_libraries", return_value=set()),
+            patch.object(doctor, "_python_module_exists", return_value=False),
+        ):
+            missing = doctor.check_all(require_candidate_ui=True, require_latin=True, runtime_only=True)
+        self.assertFalse(missing["ok"])
+        cmd = " ".join(missing["install_command"])
+        self.assertIn("libutf8proc", cmd)
+        self.assertNotIn("base-devel", cmd)
+        self.assertNotIn("cmake", cmd)
+
 
 if __name__ == "__main__":
     unittest.main()

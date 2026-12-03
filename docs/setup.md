@@ -2,9 +2,15 @@
 
 ## かんたん導入（推奨）
 
-ユーザー領域（`~/.local/share`・`~/.config`・`~/.local/state`）へ一括でビルド・配置する場合は、`./install.sh`（または `make install`）を使います。既存ファイルを上書きする場合は `~/.local/state/natsc/backups/` へバックアップと SHA-256 マニフェストを残し、シンボリックリンクは上書きしません。
+ユーザー領域（`~/.local/share`・`~/.config`・`~/.local/state`）へ一括で導入する場合は `./install.sh`（または `make install`）を使います。既存ファイルを上書きする場合は `~/.local/state/natsc/backups/` へバックアップと SHA-256 マニフェストを残し、シンボリックリンクは上書きしません。
+
+対応する GitHub Releases バイナリ（Ubuntu 24.04 / Debian 13 / Fedora / Arch 系 / openSUSE Tumbleweed の x86_64）が公開されている環境では、`git`・コンパイラー・Bazel・CMake などのビルドツールを入れずに、ランタイム依存とビルド済みバイナリ（SHA-256 検証付き）＋既定モデル（約 81 MB）の取得だけで **1 分前後** で導入が完了します。
 
 ```sh
+# リポジトリを clone せずにビルド済みバイナリから導入する場合
+curl -fsSL https://raw.githubusercontent.com/kw4r3n/natsc/main/install.sh | sh
+
+# リポジトリ内から導入する場合（公開バイナリがあれば自動利用、なければソースビルド）
 ./install.sh
 ```
 
@@ -13,17 +19,20 @@
 
 実行すると次を自動で行います。
 
-1. 依存チェック（Arch 系・Debian / Ubuntu 系・Fedora 系・openSUSE 系の不足パッケージを 1 行コマンドで表示し、対話時は確認のうえ自動インストール）
-2. `bazelisk`（未導入時は公式リリース `v1.31.0` を SHA-256 検証付きで `build/tools/bazelisk` へ自動取得）および `lrelease`（`PATH` に加え `Qt6Core` の `pkg-config` や `/usr/lib/qt6/bin/lrelease` も自動検出）の解決
-3. ビルド・既定モデル取得・ユーザー領域配置・Fcitx 定義・アイコン・Qt Quick 候補パネル・systemd ユーザーサービス有効化
-4. 完了時の対話確認で同意された場合のみ、Fcitx 5 の再起動と設定画面（`fcitx5-configtool` / `kcmshell6 kcm_fcitx5`）の起動
+1. **導入方式の判定**: 展開済みバンドル・GitHub Releases のビルド済みアーカイブ（SHA-256 検証付き）が利用できればそれを採用し、未公開・非対応環境では自動でソースビルドへフォールバック（`--from-source` で強制可）
+2. **依存チェック**: Arch 系・Debian / Ubuntu 系・Fedora 系・openSUSE 系の不足パッケージを 1 行コマンドで表示し、対話時は確認のうえ自動インストール（ビルド済みバイナリ時はランタイム依存のみ確認）
+3. **取得・配置**: 必要に応じてビルド・既定モデル取得（SHA-256 検証）・ユーザー領域配置・Fcitx 定義・アイコン・Qt Quick 候補パネル・systemd ユーザーサービス有効化
+4. **Fcitx 設定**: 完了時の対話確認で同意された場合のみ、Fcitx 5 の再起動と設定画面（`fcitx5-configtool` / `kcmshell6 kcm_fcitx5`）の起動
 
 対話確認を行わなかった場合は、入力中の文字を確定してから **Fcitx 5 を再起動**し、Fcitx 設定から入力方式に **Natsc** を追加してください（既定 IME の自動切り替えや既存の Mozc データの変更は行いません）。
 
-事前に不足パッケージだけ確認したい場合は `make doctor`（外国語補完も含める場合は `python3 scripts/doctor.py --latin`）を実行します。
+事前に不足パッケージだけ確認したい場合は `make doctor`（ビルド済みバイナリ向けの最小依存のみ確認する場合は `python3 scripts/doctor.py --runtime-only`、外国語補完も含める場合は `--latin`）を実行します。
 
 主なオプション（`./install.sh` / `scripts/install.py`）:
 
+- `./install.sh --from-source`: ビルド済みバイナリを使わず、ローカルで `make build runtime ...` からビルドします。
+- `./install.sh --prebuilt`: ビルド済みバイナリの取得を必須にします（未公開・非対応時はエラー）。
+- `./install.sh --prebuilt-file path/to/natsc-<target>.tar.gz`: 手元にあるリリースアーカイブから導入します。
 - `./install.sh --with-latin --with-themes`: Natsc Latin（4 言語補完）および Classic UI 用 `Natsc Light` / `Natsc Dark` テーマも合わせて導入します。
 - `./install.sh --yes`（`-y`）: 不足パッケージの導入や更新時の `build/` 再準備の確認を自動承諾します。
 - `./install.sh --no-install-deps` / `--no-fcitx-setup`: 不足パッケージの自動インストール提案や、完了後の Fcitx 5 再起動・設定画面起動の確認を省略します。
