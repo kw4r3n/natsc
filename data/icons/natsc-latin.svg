@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 180 180" width="180" height="180">
+<title>natsc-latin</title>
+<rect width="180" height="180" rx="40" fill="#6FA3D8"/>
+<g transform="translate(90 92) scale(.88) translate(-96 -96)">
+<path d="M144 148 C178 148 180 108 156 104" fill="none" stroke="#B9D3EE" stroke-width="13" stroke-linecap="round"/>
+<g fill="#F5F9FE" stroke="#F5F9FE" stroke-width="8" stroke-linejoin="round">
+<path d="M32 138 C22 96 50 74 90 74 C130 74 158 96 148 138 C146 150 138 154 126 154 L54 154 C42 154 34 150 32 138 Z"/>
+<path d="M50 86 L50 40 L80 74 Z M130 86 L130 40 L100 74 Z"/>
+</g>
+<path d="M56 74 L56 54 L71 70 Z M124 74 L124 54 L109 70 Z" fill="#9FC0E6" stroke="#9FC0E6" stroke-width="4" stroke-linejoin="round"/>
+</g>
+</svg>

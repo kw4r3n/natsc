@@ -1,0 +1,97 @@
+/* Use Qt palette roles so desktop colors, contrast, and theme changes survive. */
+QDialog, QWidget#natscDictionary {
+    background-color: palette(window);
+}
+QLineEdit, QComboBox, QTableView {
+    background-color: palette(base);
+    border: 1px solid palette(mid);
+    border-radius: 6px;
+    selection-background-color: palette(highlight);
+    selection-color: palette(highlighted-text);
+}
+QLineEdit:enabled, QComboBox:enabled, QTableView:enabled {
+    color: palette(text);
+}
+QLineEdit:enabled {
+    placeholder-text-color: palette(placeholder-text);
+}
+QLineEdit, QComboBox {
+    min-height: 18px;
+    padding: 6px 10px;
+}
+QLineEdit:focus, QComboBox:focus, QTableView:focus {
+    border: 1px solid palette(highlight);
+}
+QLineEdit:disabled, QComboBox:disabled {
+    background-color: palette(window);
+}
+QSpinBox {
+    min-height: 28px;
+}
+QPushButton {
+    min-height: 18px;
+    padding: 7px 14px;
+    border: 1px solid palette(mid);
+    border-radius: 6px;
+    background-color: palette(base);
+}
+QPushButton:enabled {
+    color: palette(button-text);
+}
+QPushButton:hover {
+    background-color: palette(alternate-base);
+}
+QPushButton:pressed {
+    background-color: palette(midlight);
+}
+QPushButton:default:enabled {
+    background-color: palette(highlight);
+    border-color: palette(highlight);
+    color: palette(highlighted-text);
+}
+QPushButton:focus {
+    border: 2px solid palette(highlight);
+    padding: 6px 13px;
+}
+QPushButton:disabled {
+    background-color: palette(window);
+    border-color: palette(midlight);
+}
+QCheckBox, QRadioButton {
+    spacing: 8px;
+    min-height: 26px;
+}
+QTabWidget::pane {
+    border: none;
+    background-color: palette(base);
+}
+QTabBar::tab {
+    padding: 10px 14px;
+    margin-right: 4px;
+    border: none;
+    border-bottom: 2px solid transparent;
+    background-color: palette(window);
+    color: palette(window-text);
+}
+QTabBar::tab:selected {
+    border-bottom-color: palette(highlight);
+    background-color: palette(base);
+}
+QTabBar::tab:hover {
+    background-color: palette(alternate-base);
+}
+QHeaderView::section {
+    padding: 9px 10px;
+    border: none;
+    border-bottom: 1px solid palette(mid);
+    background-color: palette(window);
+    color: palette(window-text);
+    font-weight: 600;
+}
+QTableView::item {
+    padding: 6px 10px;
+}
+QTableView::item:selected:enabled {
+    background-color: palette(highlight);
+    color: palette(highlighted-text);
+}

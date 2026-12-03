@@ -1,0 +1,12 @@
+diff --git a/src/dictionary/BUILD.bazel b/src/dictionary/BUILD.bazel
+--- a/src/dictionary/BUILD.bazel
++++ b/src/dictionary/BUILD.bazel
+@@ -57,6 +57,8 @@
+         "//prediction:__pkg__",
+         # For //rewriter:language_aware_rewriter.
+         "//rewriter:__pkg__",
++        # For Natsc in-process user dictionary reload.
++        "//unix/fcitx5:__pkg__",
+     ],
+     deps = [
+         ":dictionary_token",

@@ -1,0 +1,61 @@
+{
+  "corpus": "Tatoeba CC0 per-language exports",
+  "license": "CC0-1.0",
+  "source": "https://tatoeba.org",
+  "training": "word unigram + bigram/trigram counts",
+  "split": "SHA256(space-joined normalized tokens) modulo 10; 0 is heldout; token-sequence duplicates removed",
+  "languages": {
+    "en": {
+      "url": "https://downloads.tatoeba.org/exports/per_language/eng/eng_sentences_CC0.tsv.bz2",
+      "sha256": "a144a0c52f8be13bee7cc30eb109eb5836803f22128a8ef8376c1ca5c6c5cf8a",
+      "size_bytes": 1288635,
+      "training_sentences": 37340,
+      "heldout_sentences": 4124,
+      "words": 37173,
+      "ngrams": 612544,
+      "evaluation": {
+        "tokens": 52276,
+        "covered": 50268,
+        "top5_correct": 13327,
+        "top5_accuracy": 0.2549
+      },
+      "model_sha256": "485b09081db5c0fd3de5e71a2cf45f54c9dff334213d39a80d20d8b4676932d4",
+      "model_size_bytes": 29921280
+    },
+    "fr": {
+      "url": "https://downloads.tatoeba.org/exports/per_language/fra/fra_sentences_CC0.tsv.bz2",
+      "sha256": "cf4509f2f3fd542222be2cf085d0d814ce3f9405263c5746bcc965d7e83dfd08",
+      "size_bytes": 313297,
+      "training_sentences": 12788,
+      "heldout_sentences": 1404,
+      "words": 17377,
+      "ngrams": 139079,
+      "evaluation": {
+        "tokens": 12766,
+        "covered": 11833,
+        "top5_correct": 4501,
+        "top5_accuracy": 0.3526
+      },
+      "model_sha256": "dc49acedc0082d34f5be9a19487482975dafcd6212a52432572862f04c771d59",
+      "model_size_bytes": 7569408
+    }
+  },
+  "french_spelling": {
+    "revision": "4f1df64b2e8e14751aa7c2205d170ca016071315",
+    "license": "MPL-2.0",
+    "files": {
+      "fr.aff": [
+        "c176610cd5dc4846806a65ddd029f422d87978bf58f224aa44222662a16a2de5",
+        199870
+      ],
+      "fr.dic": [
+        "b78a868e31dd6e373b6c3217969afb898a9acde828a5e7ef97308da42218c88c",
+        1236490
+      ],
+      "README_dict_fr.txt": [
+        "4a25abf740ad6ba5e8d0cfc0d2ffadc3c13c303f8fe389f323b061a389350f83",
+        2758
+      ]
+    }
+  }
+}

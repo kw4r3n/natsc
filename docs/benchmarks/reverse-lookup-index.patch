@@ -1,0 +1,10 @@
+--- a/src/engine/modules.cc
++++ b/src/engine/modules.cc
+@@ -110,6 +110,7 @@
+     absl::StatusOr<std::unique_ptr<SystemDictionary>> sysdic =
+         SystemDictionary::Builder(dictionary_data.data(),
+                                   dictionary_data.size())
++            .SetOptions(SystemDictionary::ENABLE_REVERSE_LOOKUP_INDEX)
+             .Build();
+     if (!sysdic.ok()) {
+       return std::move(sysdic).status();

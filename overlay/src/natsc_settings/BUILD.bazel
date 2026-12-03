@@ -1,0 +1,53 @@
+load("//bazel:qt.bzl", "mozc_cc_qt_binary", "mozc_cc_qt_library", "mozc_qt_rcc")
+
+mozc_qt_rcc(
+    name = "qrc_appearance",
+    srcs = ["appearance.qss"],
+    outs = ["qrc_appearance.cc"],
+    qrc_file = "appearance.qrc",
+    qrc_name = "natsc_appearance",
+)
+
+mozc_cc_qt_library(
+    name = "settings_client",
+    srcs = ["settings_client.cc"],
+    hdrs = ["settings_client.h"],
+    visibility = ["//visibility:public"],
+    deps = ["//client:client_interface", "//protocol:config_cc_proto"],
+)
+
+mozc_cc_qt_library(
+    name = "ui_language",
+    srcs = ["ui_language.cc", ":qrc_appearance"],
+    hdrs = ["ui_language.h"],
+    visibility = ["//visibility:public"],
+    deps = ["//base:system_util"],
+)
+
+mozc_cc_qt_binary(
+    name = "natsc_settings",
+    srcs = ["main.cc"],
+    deps = [
+        ":settings_client",
+        ":ui_language",
+        "//base:init_mozc",
+        "//client",
+        "//client:client_interface",
+        "//gui/config_dialog",
+        "//natsc_profile:profile",
+    ],
+)
+
+mozc_cc_qt_binary(
+    name = "settings_gui_test",
+    testonly = True,
+    srcs = ["settings_gui_test.cc"],
+    deps = [
+        ":settings_client",
+        ":ui_language",
+        "//base:system_util",
+        "//client",
+        "//client:client_interface",
+        "//gui/config_dialog",
+    ],
+)

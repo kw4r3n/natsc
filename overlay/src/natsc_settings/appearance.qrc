@@ -1,0 +1,5 @@
+<RCC>
+  <qresource prefix="/natsc">
+    <file>appearance.qss</file>
+  </qresource>
+</RCC>

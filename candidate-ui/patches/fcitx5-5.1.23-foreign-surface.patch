@@ -1,0 +1,53 @@
+diff --git a/src/ui/classic/classicui.h b/src/ui/classic/classicui.h
+index d8a515c..a069ac9 100644
+--- a/src/ui/classic/classicui.h
++++ b/src/ui/classic/classicui.h
+@@ -240,6 +240,7 @@ public:
+ 
+     std::vector<unsigned char> labelIcon(const std::string &label,
+                                          unsigned int size);
++    bool natscForeignSurfaceSafe() const { return std::string(Instance::version()) == "5.1.23"; }
+     bool preferTextIcon() const;
+     bool showLayoutNameInIcon() const;
+ 
+@@ -247,6 +248,7 @@ private:
+     FCITX_ADDON_DEPENDENCY_LOADER(notificationitem, instance_->addonManager());
+     FCITX_ADDON_EXPORT_FUNCTION(ClassicUI, labelIcon);
+     FCITX_ADDON_EXPORT_FUNCTION(ClassicUI, preferTextIcon);
++    FCITX_ADDON_EXPORT_FUNCTION(ClassicUI, natscForeignSurfaceSafe);
+     FCITX_ADDON_EXPORT_FUNCTION(ClassicUI, showLayoutNameInIcon);
+ 
+     UIInterface *uiForEvent(Event &event);
+diff --git a/src/ui/classic/classicui_public.h b/src/ui/classic/classicui_public.h
+index 0e21901..03001ff 100644
+--- a/src/ui/classic/classicui_public.h
++++ b/src/ui/classic/classicui_public.h
+@@ -18,4 +18,6 @@ FCITX_ADDON_DECLARE_FUNCTION(
+ FCITX_ADDON_DECLARE_FUNCTION(ClassicUI, preferTextIcon, bool());
+ FCITX_ADDON_DECLARE_FUNCTION(ClassicUI, showLayoutNameInIcon, bool());
+ 
++FCITX_ADDON_DECLARE_FUNCTION(ClassicUI, natscForeignSurfaceSafe, bool());
++
+ #endif // _FCITX5_UI_CLASSIC_CLASSICUI_PUBLIC_H_
+diff --git a/src/ui/classic/waylandpointer.cpp b/src/ui/classic/waylandpointer.cpp
+index ae68d60..5ddc636 100644
+--- a/src/ui/classic/waylandpointer.cpp
++++ b/src/ui/classic/waylandpointer.cpp
+@@ -37,6 +37,8 @@ void WaylandPointer::initPointer() {
+     pointer_->enter().connect([this](uint32_t serial,
+                                      wayland::WlSurface *surface, wl_fixed_t sx,
+                                      wl_fixed_t sy) {
++        pointerFocus_.unwatch();
++        if (!surface) { return; }
+         enterSerial_ = serial;
+         cursor()->update();
+         auto *window = static_cast<WaylandWindow *>(surface->userData());
+@@ -79,6 +81,8 @@ void WaylandPointer::initTouch() {
+     touch_->down().connect([this](uint32_t, uint32_t,
+                                   wayland::WlSurface *surface, int,
+                                   wl_fixed_t sx, wl_fixed_t sy) {
++        touchFocus_.unwatch();
++        if (!surface) { return; }
+         // TODO handle id for multiple touch
+         auto *window = static_cast<WaylandWindow *>(surface->userData());
+         if (!window) {

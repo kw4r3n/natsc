@@ -1,0 +1,8 @@
+load("//:build_defs.bzl", "mozc_cc_library")
+
+mozc_cc_library(
+    name = "profile",
+    hdrs = ["profile.h"],
+    visibility = ["//visibility:public"],
+    deps = ["//base:system_util"],
+)

@@ -1,0 +1,538 @@
+--- a/src/MODULE.bazel
++++ b/src/MODULE.bazel
+@@ -234,6 +234,7 @@
+         "Qt6Core",
+         "Qt6Gui",
+         "Qt6Widgets",
++        "Qt6DBus",
+     ],
+ )
+ 
+--- a/src/config/config_handler.cc
++++ b/src/config/config_handler.cc
+@@ -427,7 +427,7 @@
+   std::shared_ptr<const Config> GetSharedConfig() const;
+   std::shared_ptr<const Config> GetSharedDefaultConfig() const;
+ 
+-  void SetConfig(Config config);
++  bool SetConfig(Config config);
+   void Reload();
+ 
+   void SetConfigFileName(absl::string_view filename)
+@@ -466,7 +466,7 @@
+   config_.store(std::move(config));
+ }
+ 
+-void ConfigHandlerImpl::SetConfig(Config config) {
++bool ConfigHandlerImpl::SetConfig(Config config) {
+   MaybeMigrateMozkeyCustomKeymap(&config);
+ 
+   const uint64_t config_hash = CityFingerprint(config.SerializeAsString());
+@@ -474,7 +474,7 @@
+   // If the wire format of config is identical to the one of the previously
+   // stored config, skip updating.
+   if (config_hash_ == config_hash) {
+-    return;
++    return true;
+   }
+ 
+   auto output_config = std::make_shared<Config>(std::move(config));
+@@ -488,18 +488,18 @@
+   const uint64_t content_hash =
+       CityFingerprint(output_config->SerializeAsString());
+   if (content_hash_ == content_hash) {
+-    return;
+-  }
+-  content_hash_ = content_hash;
++    return true;
++  }
+ 
+   // Set metadata and update `config_hash_`.
+   SetMetaData(output_config.get());
++
++  const std::string filename = GetConfigFileName();
++
++  MOZC_VLOG(1) << "Setting new config: " << filename;
++  if (!ConfigFileStream::AtomicUpdate(filename, output_config->SerializeAsString())) return false;
++  content_hash_ = content_hash;
+   config_hash_ = CityFingerprint(output_config->SerializeAsString());
+-
+-  const std::string filename = GetConfigFileName();
+-
+-  MOZC_VLOG(1) << "Setting new config: " << filename;
+-  ConfigFileStream::AtomicUpdate(filename, output_config->SerializeAsString());
+ 
+ #ifdef _WIN32
+   ConfigFileStream::FixupFilePermission(filename);
+@@ -514,6 +514,7 @@
+ #endif  // DEBUG
+ 
+   SetConfigInternal(output_config);
++  return true;
+ }
+ 
+ // Reload from file
+@@ -597,6 +598,10 @@
+   GetConfigHandlerImpl()->SetConfig(std::move(config));
+ }
+ 
++bool ConfigHandler::TrySetConfig(Config config) {
++  return GetConfigHandlerImpl()->SetConfig(std::move(config));
++}
++
+ // static
+ void ConfigHandler::GetDefaultConfig(Config* config) {
+   *config = DefaultConfig();
+@@ -605,6 +610,11 @@
+ Config ConfigHandler::GetProductDefaultConfig() {
+   Config config = DefaultConfig();
+   ApplyMozkeyProductDefaults(&config);
++#if defined(__linux__)
++  config.set_live_conversion_delay_msec(100);
++  config.set_zenz_live_correction_delay_msec(0);
++  config.set_use_zenz_strict_reading_preservation(true);
++#endif
+   return config;
+ }
+ 
+--- a/src/config/config_handler.h
++++ b/src/config/config_handler.h
+@@ -68,6 +68,7 @@
+ 
+   // Sets config.
+   static void SetConfig(Config config);
++  [[nodiscard]] static bool TrySetConfig(Config config);
+ 
+   // Gets default config value.
+   //
+--- a/src/config/config_handler_test.cc
++++ b/src/config/config_handler_test.cc
+@@ -32,6 +32,7 @@
+ #include <array>
+ #include <cstddef>
+ #include <fstream>
++#include <filesystem>
+ #include <iterator>
+ #include <memory>
+ #include <string>
+@@ -1124,7 +1125,39 @@
+ }
+ 
+ TEST_F(ConfigHandlerTest, ProductDefaultConfig) {
+-  ExpectMozkeyProductDefaults(ConfigHandler::GetProductDefaultConfig());
++  auto config = ConfigHandler::GetProductDefaultConfig();
++#if defined(__linux__)
++  EXPECT_EQ(config.live_conversion_delay_msec(), 100);
++  EXPECT_EQ(config.zenz_live_correction_delay_msec(), 0);
++  EXPECT_TRUE(config.use_zenz_strict_reading_preservation());
++  // Verify the Natsc overrides above, then compare all inherited defaults.
++  config.clear_live_conversion_delay_msec();
++  config.clear_zenz_live_correction_delay_msec();
++  config.set_use_zenz_strict_reading_preservation(false);
++#endif
++  ExpectMozkeyProductDefaults(config);
++}
++
++TEST_F(ConfigHandlerTest, FailedSavePreservesAppliedConfigAndCanRetry) {
++  const auto filename = ConfigHandler::GetConfigFileNameForTesting();
++  const auto path = std::filesystem::path(SystemUtil::GetUserProfileDirectory()) / "blocked-config";
++  ConfigHandler::SetConfigFileNameForTesting(path.string());
++  auto baseline = ConfigHandler::GetCopiedConfig();
++  baseline.set_incognito_mode(true);
++  ASSERT_TRUE(ConfigHandler::TrySetConfig(baseline));
++  const auto before = ConfigHandler::GetCopiedConfig();
++  std::filesystem::remove(path);
++  std::filesystem::create_directory(path);
++  auto changed = before;
++  changed.set_incognito_mode(!before.incognito_mode());
++  EXPECT_FALSE(ConfigHandler::TrySetConfig(changed));
++  EXPECT_EQ(ConfigHandler::GetCopiedConfig().SerializeAsString(), before.SerializeAsString());
++  std::filesystem::remove(path);
++  EXPECT_TRUE(ConfigHandler::TrySetConfig(changed));
++  EXPECT_FALSE(std::filesystem::exists(path.string() + ".tmp"));
++  EXPECT_EQ(ConfigHandler::GetCopiedConfig().incognito_mode(), changed.incognito_mode());
++  ConfigHandler::SetConfigFileNameForTesting(filename);
++  ConfigHandler::Reload();
+ }
+ 
+ TEST_F(ConfigHandlerTest, DefaultConfig) {
+--- a/src/gui/base/util.cc
++++ b/src/gui/base/util.cc
+@@ -131,7 +131,7 @@
+ #ifdef GOOGLE_JAPANESE_INPUT_BUILD
+   const QString name = QObject::tr("Google Japanese Input");
+ #else   // GOOGLE_JAPANESE_INPUT_BUILD
+-  const QString name = QObject::tr("Mozkey");
++  const QString name = QObject::tr("Natsc");
+ #endif  // GOOGLE_JAPANESE_INPUT_BUILD
+   return name;
+ }
+--- a/src/gui/config_dialog/BUILD.bazel
++++ b/src/gui/config_dialog/BUILD.bazel
+@@ -168,6 +168,7 @@
+ 
+ mozc_cc_qt_library(
+     name = "config_dialog",
++    visibility = ["//gui:__subpackages__", "//natsc_settings:__pkg__"],
+     srcs = [
+         "character_form_editor.cc",
+         "command_sequence_delegate.cc",
+--- a/src/gui/config_dialog/config_dialog_libmain.cc
++++ b/src/gui/config_dialog/config_dialog_libmain.cc
+@@ -44,7 +44,10 @@
+   Q_INIT_RESOURCE(qrc_config_dialog);
+   auto app = mozc::gui::GuiUtil::InitQt(argc, argv);
+ 
+-  std::string name = "config_dialog.";
++  app->setDesktopFileName(QStringLiteral("natsc-settings"));
++  app->setWindowIcon(QIcon::fromTheme(QStringLiteral("natsc")));
++
++  std::string name = "natsc_config_dialog.";
+   name += mozc::SystemUtil::GetDesktopNameAsString();
+   mozc::gui::SingletonWindowHelper window_helper(name);
+   if (window_helper.FindPreviousWindow()) {
+@@ -57,6 +60,8 @@
+   mozc::gui::GuiUtil::InstallTranslator("keymap");
+   mozc::gui::ConfigDialog mozc_config;
+ 
++  mozc_config.setWindowTitle(QString::fromUtf8("Natsc 設定"));
++  mozc_config.resize(800, 700);
+   mozc_config.show();
+   mozc_config.raise();
+   return app->exec();
+--- a/src/unix/fcitx5/BUILD.bazel
++++ b/src/unix/fcitx5/BUILD.bazel
+@@ -3,6 +3,7 @@
+     "//:build_defs.bzl",
+     "mozc_cc_binary",
+     "mozc_cc_library",
++    "mozc_cc_test",
+ )
+ 
+ package(default_visibility = ["//:__subpackages__"])
+@@ -56,6 +57,8 @@
+     ],
+     deps = [
+         ":mozc_client_interface",
++        "//base:system_util",
++        "@fcitx5",
+         "//base:vlog",
+         "//config:config_handler",
+         "//data_manager/oss:oss_data_manager",
+@@ -115,6 +118,7 @@
+         ":mozc_client_pool",
+         ":surrounding_text_util",
+         "//base:init_mozc",
++        "@com_google_absl//absl/strings",
+         "//base:port",
+         "//base:process",
+         "//base:run_level",
+@@ -191,3 +195,20 @@
+     linkstatic = 1,
+     deps = [":mozc_engine", "//natsc_profile:profile", "@fcitx5"],
+ )
++
++mozc_cc_test(
++    name = "natsc_settings_client_test",
++    srcs = ["natsc_settings_client_test.cc"],
++    deps = [
++        ":mozc_direct_client",
++        "@fcitx5",
++        "//base:system_util",
++        "//config:config_handler",
++        "//dictionary:user_dictionary_storage",
++        "//protocol:commands_cc_proto",
++        "//protocol:config_cc_proto",
++        "//protocol:user_dictionary_storage_cc_proto",
++        "//testing:gunit_main",
++        "//testing:mozctest",
++    ],
++)
+--- a/src/unix/fcitx5/mozc_client_interface.h
++++ b/src/unix/fcitx5/mozc_client_interface.h
+@@ -31,6 +31,8 @@
+   virtual bool IsDirectModeCommand(
+       const mozc::commands::KeyEvent& key) const = 0;
+   virtual bool GetConfig(mozc::config::Config* config) = 0;
++  virtual bool SetConfig(const mozc::config::Config& config) = 0;
++  virtual bool ClearHistory(mozc::commands::Input::CommandType type) = 0;
+   virtual void set_client_capability(
+       const mozc::commands::Capability& capability) = 0;
+   virtual bool SyncData() = 0;
+--- a/src/unix/fcitx5/mozc_direct_client.cc
++++ b/src/unix/fcitx5/mozc_direct_client.cc
+@@ -1,6 +1,7 @@
+ #include "unix/fcitx5/mozc_direct_client.h"
+ 
+ #include <Fcitx5/Utils/fcitx-utils/macros.h>
++#include <Fcitx5/Utils/fcitx-utils/misc.h>
+ 
+ #include <cstddef>
+ #include <cstdint>
+@@ -13,6 +14,7 @@
+ #include "absl/log/check.h"
+ #include "absl/log/log.h"
+ #include "config/config_handler.h"
++#include "base/system_util.h"
+ #include "data_manager/oss/oss_data_manager.h"
+ #include "dictionary/dictionary_interface.h"
+ #include "dictionary/user_dictionary_storage.h"
+@@ -36,9 +38,13 @@
+ 
+ EmbeddedSession CreateSessionHandler() {
+   auto config = *mozc::config::ConfigHandler::GetSharedConfig();
+-  config.set_use_live_conversion(true);
+-  config.set_use_zenz_live_correction(true);
+-  config.set_use_zenz_strict_reading_preservation(true);
++  if (!config.has_use_live_conversion()) config.set_use_live_conversion(true);
++  if (!config.has_use_zenz_live_correction()) config.set_use_zenz_live_correction(true);
++  std::error_code config_error;
++  if (!std::filesystem::exists(
++          mozc::SystemUtil::GetUserProfileDirectory() + "/config1.db", config_error) &&
++      !config_error)
++    config.set_use_zenz_strict_reading_preservation(true);
+   // Debounce once before Mozc conversion, then start AI without another wait.
+   if (!config.has_live_conversion_delay_msec()) {
+     config.set_live_conversion_delay_msec(100);
+@@ -213,6 +219,11 @@
+ 
+ bool MozcDirectClient::IsDirectModeCommand(
+     const mozc::commands::KeyEvent& key) const {
++  const auto config = mozc::config::ConfigHandler::GetSharedConfig();
++  if (direct_mode_config_ != config) {
++    direct_mode_keys_ = mozc::KeyInfoUtil::ExtractSortedDirectModeKeys(*config);
++    direct_mode_config_ = config;
++  }
+   return mozc::KeyInfoUtil::ContainsKey(direct_mode_keys_, key);
+ }
+ 
+@@ -235,6 +246,17 @@
+   return true;
+ }
+ 
++bool MozcDirectClient::SetConfig(const mozc::config::Config& config) {
++  // GET_CONFIG updates sessions without reloading unsaved prediction history.
++  if (!mozc::config::ConfigHandler::TrySetConfig(config)) return false;
++  mozc::config::Config current;
++  return GetConfig(&current);
++}
++
++bool MozcDirectClient::ClearHistory(mozc::commands::Input::CommandType type) {
++  return CallCommand(type);
++}
++
+ bool MozcDirectClient::SyncData() {
+   return CallCommand(mozc::commands::Input::SYNC_DATA);
+ }
+@@ -309,11 +331,13 @@
+ 
+ bool MozcDirectClient::LaunchTool(const std::string& mode,
+                                   const std::string_view extra_arg) {
+-  FCITX_UNUSED(mode);
+   FCITX_UNUSED(extra_arg);
+-  // We don't spawn a server thread as for now, so the tool is not helpful
+-  // anyway.
+-  return false;
++  std::string application;
++  if (mode == "config_dialog") application = "natsc-settings";
++  else if (mode == "dictionary_tool" || mode == "word_register_dialog") application = "natsc-dictionary";
++  else return false;
++  startProcess({"gtk-launch", application});
++  return true;
+ }
+ 
+ std::unique_ptr<MozcClientInterface> createClient() {
+--- a/src/unix/fcitx5/mozc_direct_client.h
++++ b/src/unix/fcitx5/mozc_direct_client.h
+@@ -28,6 +28,8 @@
+                               mozc::commands::Output* output) override;
+   bool IsDirectModeCommand(const mozc::commands::KeyEvent& key) const override;
+   bool GetConfig(mozc::config::Config* config) override;
++  bool SetConfig(const mozc::config::Config& config) override;
++  bool ClearHistory(mozc::commands::Input::CommandType type) override;
+   void set_client_capability(
+       const mozc::commands::Capability& capability) override;
+   bool SyncData() override;
+@@ -70,7 +72,8 @@
+   std::unique_ptr<mozc::commands::Request> request_;
+   ServerStatus server_status_ = SERVER_INVALID_SESSION;
+   // List of key combinations used in the direct input mode.
+-  std::vector<mozc::KeyInformation> direct_mode_keys_;
++  mutable std::vector<mozc::KeyInformation> direct_mode_keys_;
++  mutable std::shared_ptr<const mozc::config::Config> direct_mode_config_;
+   mozc::commands::Capability client_capability_;
+ };
+ }  // namespace fcitx
+--- a/src/unix/fcitx5/mozc_engine.cc
++++ b/src/unix/fcitx5/mozc_engine.cc
+@@ -23,6 +23,7 @@
+ #include <fcitx-config/rawconfig.h>
+ #include <fcitx-utils/log.h>
+ #include <fcitx-utils/macros.h>
++#include <fcitx-utils/misc.h>
+ #include <fcitx-utils/semver.h>
+ #include <fcitx-utils/stringutils.h>
+ #include <fcitx/action.h>
+@@ -42,6 +43,7 @@
+ #include <string>
+ 
+ #include "base/init_mozc.h"
++#include "absl/strings/escaping.h"
+ #include "base/process.h"
+ #include "protocol/commands.pb.h"
+ #include "unix/fcitx5/i18nwrapper.h"
+@@ -153,8 +155,8 @@
+ 
+   instance_->inputContextManager().registerProperty("natscState", &factory_);
+   instance_->userInterfaceManager().registerAction("natsc-tool", &toolAction_);
+-  toolAction_.setShortText(_("Mozc Settings"));
+-  toolAction_.setLongText(_("Mozc Settings"));
++  toolAction_.setShortText("Natsc 設定");
++  toolAction_.setLongText("Natsc 設定");
+   toolAction_.setIcon("fcitx_mozc_tool");
+ 
+   int i = 0;
+@@ -184,7 +186,7 @@
+   configToolAction_.setShortText(_("Configuration Tool"));
+   configToolAction_.setIcon("fcitx_mozc_properties");
+   configToolAction_.connect<SimpleAction::Activated>([](InputContext*) {
+-    mozc::Process::SpawnMozcProcess("mozc_tool", "--mode=config_dialog");
++    startProcess({"gtk-launch", "natsc-settings"});
+   });
+ 
+   instance_->userInterfaceManager().registerAction("natsc-tool-dict",
+@@ -192,9 +194,11 @@
+   dictionaryToolAction_.setShortText(_("Dictionary Tool"));
+   dictionaryToolAction_.setIcon("fcitx_mozc_dictionary");
+   dictionaryToolAction_.connect<SimpleAction::Activated>([](InputContext*) {
+-    mozc::Process::SpawnMozcProcess("mozc_tool", "--mode=dictionary_tool");
++    startProcess({"gtk-launch", "natsc-dictionary"});
+   });
+ 
++  configToolAction_.setShortText("Natsc 設定");
++  dictionaryToolAction_.setShortText("ユーザー辞書");
+   toolMenu_.addAction(&configToolAction_);
+   toolMenu_.addAction(&dictionaryToolAction_);
+ 
+@@ -232,6 +236,45 @@
+ void MozcEngine::reloadConfig() {
+   readAsIni(config_, "conf/natsc.conf");
+   ResetClientPool();
++}
++
++const Configuration* MozcEngine::getSubConfig(const std::string& path) const {
++  if (path != "Mozc") return nullptr;
++  mozc::config::Config current;
++  if (!client_->GetConfig(&current)) return nullptr;
++  fullConfig_.data.setValue(absl::Base64Escape(current.SerializeAsString()));
++  return &fullConfig_;
++}
++
++void MozcEngine::setSubConfig(const std::string& path, const RawConfig& raw) {
++  if (path != "Mozc") return;
++  fullConfig_.error.setValue("");
++  const auto data = raw.get("Data");
++  const auto command = raw.get("Command");
++  if ((data == nullptr) == (command == nullptr)) {
++    fullConfig_.error.setValue("Specify exactly one configuration or history operation.");
++    return;
++  }
++  if (data) {
++    std::string decoded;
++    mozc::config::Config config;
++    if (data->value().size() > 4 * 1024 * 1024 ||
++        !absl::Base64Unescape(data->value(), &decoded) || decoded.empty() || !config.ParseFromString(decoded)) {
++      fullConfig_.error.setValue("Invalid Mozc configuration.");
++    } else if (!client_->SetConfig(config)) {
++      fullConfig_.error.setValue("Could not save the configuration; existing settings preserved.");
++    }
++    return;
++  }
++  mozc::commands::Input::CommandType type;
++  if (command->value() == "ClearUserHistory") type = mozc::commands::Input::CLEAR_USER_HISTORY;
++  else if (command->value() == "ClearUserPrediction") type = mozc::commands::Input::CLEAR_USER_PREDICTION;
++  else if (command->value() == "ClearUnusedUserPrediction") type = mozc::commands::Input::CLEAR_UNUSED_USER_PREDICTION;
++  else {
++    fullConfig_.error.setValue("Unknown history operation.");
++    return;
++  }
++  if (!client_->ClearHistory(type)) fullConfig_.error.setValue("Could not clear Natsc learning data.");
+ }
+ void MozcEngine::activate(const fcitx::InputMethodEntry& /*entry*/,
+                           fcitx::InputContextEvent& event) {
+--- a/src/unix/fcitx5/mozc_engine.h
++++ b/src/unix/fcitx5/mozc_engine.h
+@@ -72,11 +72,9 @@
+                                  N_("Full ASCII"), N_("Half Katakana"));
+ 
+ FCITX_CONFIGURATION(
+-    MozcEngineConfig, const std::string toolPath_ = mozc::FileUtil::JoinPath(
+-                          mozc::SystemUtil::GetServerDirectory(), "mozc_tool");
+-    std::string toolCommand(const char* arg) {
+-      return stringutils::concat(toolPath_, " ", arg);
+-    }
++    MozcEngineConfig,
++    ExternalOption fullSettings{this, "MozcSettings", "Mozcの設定を開く", "gtk-launch natsc-settings"};
++    ExternalOption dictTool{this, "Dictionary", "ユーザー辞書を編集", "gtk-launch natsc-dictionary"};
+ 
+     OptionWithAnnotation<CompositionMode, CompositionModeI18NAnnotation>
+         initialMode{this, "InitialMode", _("Initial Mode"),
+@@ -94,6 +100,10 @@
+                        Key("Control+Alt+H")};
+ 
+     );
++
++FCITX_CONFIGURATION(MozcFullConfig,
++    Option<std::string> data{this, "Data", "Mozc configuration", ""};
++    Option<std::string> error{this, "Error", "Error", ""};);
+ 
+ class MozcModeSubAction : public SimpleAction {
+  public:
+@@ -130,6 +140,8 @@
+                               InputContext& ic) override;
+ 
+   const Configuration* getConfig() const override { return &config_; }
++  const Configuration* getSubConfig(const std::string& path) const override;
++  void setSubConfig(const std::string& path, const RawConfig& config) override;
+   void setConfig(const RawConfig& config) override;
+ 
+   auto& config() const { return config_; }
+@@ -165,6 +177,7 @@
+   SimpleAction separatorAction_;
+   Menu toolMenu_;
+   MozcEngineConfig config_;
++  mutable MozcFullConfig fullConfig_;
+   bool deactivating_ = false;
+ 
+   FCITX_ADDON_DEPENDENCY_LOADER(clipboard, instance_->addonManager());
+--- a/src/unix/fcitx5/mozc_ipc_client.cc
++++ b/src/unix/fcitx5/mozc_ipc_client.cc
+@@ -38,6 +38,17 @@
+ bool MozcIPCClient::GetConfig(mozc::config::Config* config) {
+   return client_->GetConfig(config);
+ }
++bool MozcIPCClient::SetConfig(const mozc::config::Config& config) {
++  return client_->SetConfig(config);
++}
++bool MozcIPCClient::ClearHistory(mozc::commands::Input::CommandType type) {
++  switch (type) {
++    case mozc::commands::Input::CLEAR_USER_HISTORY: return client_->ClearUserHistory();
++    case mozc::commands::Input::CLEAR_USER_PREDICTION: return client_->ClearUserPrediction();
++    case mozc::commands::Input::CLEAR_UNUSED_USER_PREDICTION: return client_->ClearUnusedUserPrediction();
++    default: return false;
++  }
++}
+ void MozcIPCClient::set_client_capability(
+     const mozc::commands::Capability& capability) {
+   return client_->set_client_capability(capability);
+--- a/src/unix/fcitx5/mozc_ipc_client.h
++++ b/src/unix/fcitx5/mozc_ipc_client.h
+@@ -29,6 +29,8 @@
+                               mozc::commands::Output* output) override;
+   bool IsDirectModeCommand(const mozc::commands::KeyEvent& key) const override;
+   bool GetConfig(mozc::config::Config* config) override;
++  bool SetConfig(const mozc::config::Config& config) override;
++  bool ClearHistory(mozc::commands::Input::CommandType type) override;
+   void set_client_capability(
+       const mozc::commands::Capability& capability) override;
+   bool SyncData() override;

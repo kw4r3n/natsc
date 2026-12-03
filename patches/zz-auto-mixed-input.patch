@@ -1,0 +1,606 @@
+--- a/src/MODULE.bazel
++++ b/src/MODULE.bazel
+@@ -227,6 +227,22 @@
+ """,
+ )
+ 
++# Export only this header (like utf8proc) so system GTest cannot shadow Bazel's.
++new_local_repository(
++    name = "sqlite3",
++    path = "/usr",
++    build_file_content = """
++load("@rules_cc//cc:cc_library.bzl", "cc_library")
++cc_library(
++    name = "sqlite3",
++    hdrs = ["include/sqlite3.h"],
++    strip_include_prefix = "include",
++    linkopts = ["-lsqlite3"],
++    visibility = ["//visibility:public"],
++)
++""",
++)
++
+ # Qt for Linux
+ pkg_config_repository(
+     name = "qt_linux",
+--- a/src/unix/fcitx5/BUILD.bazel
++++ b/src/unix/fcitx5/BUILD.bazel
+@@ -119,7 +119,9 @@
+         ":i18nwrapper",
+         ":mozc_client_pool",
+         ":surrounding_text_util",
++        "//natsc_mixed:mixed",
+         "//base:init_mozc",
++        "//base:system_util",
+         "@com_google_absl//absl/strings",
+         "//base:port",
+         "//base:process",
+--- a/src/unix/fcitx5/mozc_engine.h
++++ b/src/unix/fcitx5/mozc_engine.h
+@@ -37,12 +37,15 @@
+ #include <fcitx/instance.h>
+ #include <fcitx/menu.h>
+ 
++#include <filesystem>
+ #include <memory>
+ #include <string>
+ #include <vector>
+ 
+ #include "base/file_util.h"
+ #include "base/system_util.h"
++#include "natsc_mixed/learning_store.h"
++#include "natsc_mixed/lexicon.h"
+ #include "protocol/commands.pb.h"
+ #include "unix/fcitx5/i18nwrapper.h"
+ #include "unix/fcitx5/mozc_client_interface.h"
+@@ -98,6 +101,9 @@
+         false};
+     Option<Key> expand{this, "ExpandKey", _("Hotkey to expand usage"),
+                        Key("Control+Alt+H")};
++    Option<bool> autoMixedInput{
++        this, "AutoMixedInput",
++        _("Auto-detect Japanese and English in mixed input"), true};
+ 
+     );
+ 
+@@ -152,6 +158,10 @@
+   bool deactivating() const { return deactivating_; }
+   auto* parser() const { return parser_.get(); }
+   auto* pool() const { return pool_.get(); }
++  const natsc::mixed::EnglishLexicon& mixedLexicon() const {
++    return mixedLexicon_;
++  }
++  natsc::mixed::LearningStore& mixedLearning() { return mixedLearning_; }
+ 
+  private:
+   void ResetClientPool();
+@@ -175,6 +185,10 @@
+   mutable std::unique_ptr<MozcEngineConfig> displayConfig_;
+   mutable MozcFullConfig fullConfig_;
+   bool deactivating_ = false;
++  natsc::mixed::EnglishLexicon mixedLexicon_;
++  natsc::mixed::LearningStore mixedLearning_{
++      std::filesystem::path(mozc::SystemUtil::GetUserProfileDirectory()) /
++      "mixed_learning.tsv"};
+ 
+   FCITX_ADDON_DEPENDENCY_LOADER(clipboard, instance_->addonManager());
+ };
+--- a/src/unix/fcitx5/mozc_engine.cc
++++ b/src/unix/fcitx5/mozc_engine.cc
+@@ -217,6 +217,7 @@
+         }
+       });
+ 
++  mixedLearning_.Load();
+   reloadConfig();
+ }
+ 
+--- a/src/unix/fcitx5/mozc_state.h
++++ b/src/unix/fcitx5/mozc_state.h
+@@ -41,6 +41,7 @@
+ #include <optional>
+ #include <string>
+ 
++#include "natsc_mixed/session.h"
+ #include "protocol/commands.pb.h"
+ #include "protocol/config.pb.h"
+ #include "unix/fcitx5/mozc_client_interface.h"
+@@ -111,6 +112,25 @@
+  private:
+   void DisplayUsage();
+   void CancelCallback();
++
++  // Mixed Japanese / English input (see natsc_mixed/session.h).
++  bool AutoMixedEnabled() const;
++  // nullopt: continue with the normal Mozc key handling.
++  std::optional<bool> ProcessMixedKey(KeySym sym, KeyStates state,
++                                      bool is_key_up,
++                                      std::optional<char>* restart);
++  std::optional<bool> ApplyMixedAction(
++      natsc::mixed::MixedSession::Action action);
++  bool MixedInEnglishContext() const;
++  std::string FreezeJapaneseRaw(const std::string& raw);
++  void ReplayJapaneseRaw(bool press_f6);
++  bool SendReplayChar(char c, mozc::commands::Output* out);
++  bool SendReplaySpecial(mozc::commands::KeyEvent::SpecialKey key,
++                         mozc::commands::Output* out);
++  void SilentRevert();
++  void DrawMixedEnglishPreedit();
++  void CommitMixedText(const std::string& text);
++  void RememberCommitted(const std::string& text);
+   // Sends key event to the server. If the IPC succeeds, returns true and the
+   // response is stored on 'out' (and 'out_error' is not modified). If the IPC
+   // fails, returns false and the error message is stored on 'out_error'. In
+@@ -165,6 +185,16 @@
+   std::string title_;
+   std::optional<mozc::commands::SessionCommand> pending_callback_;
+   std::unique_ptr<EventSourceTime> delayed_callback_;
++
++  std::unique_ptr<natsc::mixed::MixedSession> mixed_;
++  // True while Mozc is driven silently (freezing or replaying a segment).
++  bool mixed_suppress_ = false;
++  // Mozc shows an explicit conversion (not just suggestions).
++  bool mixed_in_conversion_ = false;
++  bool mixed_committed_ = false;
++  bool mixed_mozc_preedit_empty_ = true;
++  // Tail of what this context committed, for apps without surrounding text.
++  std::string mixed_recent_;
+ };
+ 
+ }  // namespace fcitx
+--- a/src/unix/fcitx5/mozc_state.cc
++++ b/src/unix/fcitx5/mozc_state.cc
+@@ -34,6 +34,7 @@
+ #include <fcitx-utils/keysym.h>
+ #include <fcitx-utils/log.h>
+ #include <fcitx-utils/stringutils.h>
++#include <fcitx-utils/textformatflags.h>
+ #include <fcitx-utils/utf8.h>
+ #include <fcitx/candidatelist.h>
+ #include <fcitx/event.h>
+@@ -51,6 +52,8 @@
+ #include "absl/log/log.h"
+ #include "base/process.h"
+ #include "base/vlog.h"
++#include "natsc_mixed/detector.h"
++#include "natsc_mixed/romaji.h"
+ #include "protocol/commands.pb.h"
+ #include "protocol/config.pb.h"
+ #include "unix/fcitx5/fcitx_key_event_handler.h"
+@@ -61,8 +64,47 @@
+ 
+ namespace fcitx {
+ 
++namespace {
++
++constexpr size_t kMixedRecentBytes = 64;
++
++std::string PreeditValue(const mozc::commands::Output& output) {
++  std::string text;
++  if (output.has_preedit()) {
++    for (const auto& segment : output.preedit().segment()) {
++      text += segment.value();
++    }
++  }
++  return text;
++}
++
++// An explicit conversion (candidate selection), as opposed to the suggestion
++// window that live conversion may show while typing.
++bool IsExplicitConversion(const mozc::commands::Output& output) {
++  if (output.has_candidate_window() &&
++      output.candidate_window().category() == mozc::commands::CONVERSION) {
++    return true;
++  }
++  if (output.has_preedit()) {
++    for (const auto& segment : output.preedit().segment()) {
++      if (segment.annotation() ==
++          mozc::commands::Preedit_Segment::HIGHLIGHT) {
++        return true;
++      }
++    }
++  }
++  return false;
++}
++
++}  // namespace
++
+ MozcState::MozcState(InputContext* ic, MozcEngine* engine)
+-    : ic_(ic), engine_(engine), handler_(std::make_unique<KeyEventHandler>()) {
++    : ic_(ic),
++      engine_(engine),
++      handler_(std::make_unique<KeyEventHandler>()),
++      mixed_(std::make_unique<natsc::mixed::MixedSession>(
++          engine->mixedLexicon(), engine->mixedLearning(),
++          [this](const std::string& raw) { return FreezeJapaneseRaw(raw); })) {
+   // mozc::Logging::SetVerboseLevel(1);
+   MOZC_VLOG(1) << "MozcState created.";
+ 
+@@ -133,11 +175,19 @@
+ 
+   mozc::commands::Context context;
+   SurroundingTextInfo surrounding_text_info;
+-  if (GetSurroundingText(ic, &surrounding_text_info,
+-                         engine_->clipboardAddon())) {
+-    context.set_preceding_text(surrounding_text_info.preceding_text);
++  const bool has_surrounding_text = GetSurroundingText(
++      ic, &surrounding_text_info, engine_->clipboardAddon());
++  if (has_surrounding_text) {
+     context.set_following_text(surrounding_text_info.following_text);
+   }
++  std::string preceding_text =
++      has_surrounding_text ? surrounding_text_info.preceding_text
++                           : mixed_recent_;
++  // The English / frozen part of a mixed composition is not committed yet.
++  preceding_text += mixed_->PrefixDisplay();
++  if (has_surrounding_text || !preceding_text.empty()) {
++    context.set_preceding_text(preceding_text);
++  }
+ 
+   MOZC_VLOG(1) << "TrySendKeyEvent: " << event.DebugString();
+   if (!client->SendKeyWithContext(event, context, out)) {
+@@ -231,6 +281,17 @@
+     }
+   }
+ 
++  std::optional<char> mixed_restart;
++  if (AutoMixedEnabled()) {
++    if (const auto handled =
++            ProcessMixedKey(sym, state, is_key_up, &mixed_restart)) {
++      return *handled;
++    }
++  } else if (mixed_->active()) {
++    // Mixed input was switched off mid-composition; let Mozc finish alone.
++    mixed_->Reset();
++  }
++
+   mozc::commands::KeyEvent event;
+   std::optional<std::string> compose;
+   do {
+@@ -271,7 +332,13 @@
+     return false;  // not consumed.
+   }
+ 
+-  return ParseResponse(raw_response);
++  mixed_committed_ = false;
++  const bool consumed = ParseResponse(raw_response);
++  if (mixed_restart && mixed_committed_ && !mixed_mozc_preedit_empty_) {
++    // Mozc committed the old conversion and started a new Japanese segment.
++    mixed_->RestartJapanese(*mixed_restart);
++  }
++  return consumed;
+ }
+ 
+ // This function is called from SCIM framework when users click the candidate
+@@ -301,6 +368,9 @@
+ // This function is called from SCIM framework.
+ void MozcState::Reset() {
+   CancelCallback();
++  mixed_->Reset();
++  mixed_in_conversion_ = false;
++  mixed_recent_.clear();
+   MOZC_VLOG(1) << "resetim";
+   std::string error;
+   mozc::commands::Output raw_response;
+@@ -349,6 +419,17 @@
+   if (TrySendCommand(command, &raw_response, &error)) {
+     engine_->parser()->ParseResponse(raw_response, ic_);
+   }
++  if (event.type() == EventType::InputContextSwitchInputMethod &&
++      mixed_->active()) {
++    // English text of a mixed composition that Mozc does not know about.
++    const std::string text = mixed_->TakeText();
++    if (!text.empty()) {
++      ic_->commitString(text);
++    }
++  }
++  mixed_->Reset();
++  mixed_in_conversion_ = false;
++  mixed_recent_.clear();
+   ClearAll();  // just in case.
+   DrawAll();
+   engine_->instance()->resetCompose(ic_);
+@@ -363,6 +444,12 @@
+     MOZC_VLOG(1) << "The input was not consumed by Mozc.";
+   }
+   OpenUrl();
++  if (consumed && !mixed_suppress_) {
++    mixed_in_conversion_ = IsExplicitConversion(raw_response);
++    if (mixed_mozc_preedit_empty_) {
++      mixed_->MozcPreeditEmpty();
++    }
++  }
+   DrawAll();
+   if (oldMode != composition_mode_ && aux_.empty() && preedit_.empty() &&
+       !ic_->inputPanel().candidateList()) {
+@@ -372,10 +459,33 @@
+ }
+ 
+ void MozcState::SetResultString(const std::string& result_string) {
+-  ic_->commitString(result_string);
++  if (mixed_suppress_) {
++    return;
++  }
++  // The English and frozen Japanese parts of a mixed composition come first.
++  const std::string text = mixed_->PrefixDisplay() + result_string;
++  ic_->commitString(text);
++  RememberCommitted(text);
++  mixed_->Committed();
++  mixed_committed_ = true;
++  preedit_ = Text();
+ }
+ 
+ void MozcState::SetPreeditInfo(Text preedit_info) {
++  mixed_mozc_preedit_empty_ = preedit_info.empty();
++  if (!mixed_suppress_ && !mixed_->chunks().empty() &&
++      mixed_->mode() != natsc::mixed::MixedSession::Mode::kEnglish) {
++    const std::string prefix = mixed_->PrefixDisplay();
++    const int cursor = preedit_info.cursor();
++    Text combined;
++    combined.append(prefix, TextFormatFlag::Underline);
++    combined.append(std::move(preedit_info));
++    if (cursor >= 0) {
++      combined.setCursor(static_cast<int>(prefix.size()) + cursor);
++    }
++    preedit_ = std::move(combined);
++    return;
++  }
+   preedit_ = std::move(preedit_info);
+ }
+ 
+@@ -475,6 +585,255 @@
+   ic_->updateUserInterface(UserInterfaceComponent::InputPanel);
+ }
+ 
++bool MozcState::AutoMixedEnabled() const {
++  return *engine_->config().autoMixedInput &&
++         composition_mode_ == mozc::commands::HIRAGANA &&
++         preedit_method_ == mozc::config::Config::ROMAN &&
++         !ic_->capabilityFlags().testAny(CapabilityFlag::PasswordOrSensitive);
++}
++
++bool MozcState::MixedInEnglishContext() const {
++  std::string before;
++  if (!mixed_->chunks().empty()) {
++    before = mixed_->EnglishPreedit();
++  } else {
++    SurroundingTextInfo info;
++    if (GetSurroundingText(ic_, &info, engine_->clipboardAddon())) {
++      before = info.preceding_text;
++    } else {
++      before = mixed_recent_;
++    }
++  }
++  return natsc::mixed::IsEnglishContext(before);
++}
++
++void MozcState::RememberCommitted(const std::string& text) {
++  mixed_recent_ += text;
++  if (mixed_recent_.size() > kMixedRecentBytes) {
++    size_t cut = mixed_recent_.size() - kMixedRecentBytes;
++    // Do not start in the middle of a UTF-8 sequence.
++    while (cut < mixed_recent_.size() &&
++           (static_cast<unsigned char>(mixed_recent_[cut]) & 0xC0) == 0x80) {
++      ++cut;
++    }
++    mixed_recent_.erase(0, cut);
++  }
++}
++
++void MozcState::SilentRevert() {
++  CancelCallback();
++  mixed_suppress_ = true;
++  mozc::commands::Output ignored;
++  std::string error;
++  TrySendCommand(mozc::commands::SessionCommand::REVERT, &ignored, &error);
++  mixed_suppress_ = false;
++  mixed_in_conversion_ = false;
++}
++
++bool MozcState::SendReplayChar(char c, mozc::commands::Output* out) {
++  mozc::commands::KeyEvent event;
++  if (!handler_->GetKeyEvent(
++          static_cast<KeySym>(static_cast<unsigned char>(c)), 0, KeyStates(),
++          preedit_method_, false, false, &event)) {
++    return false;
++  }
++  std::string error;
++  return TrySendKeyEvent(ic_, event, out, &error);
++}
++
++bool MozcState::SendReplaySpecial(mozc::commands::KeyEvent::SpecialKey key,
++                                  mozc::commands::Output* out) {
++  mozc::commands::KeyEvent event;
++  event.set_special_key(key);
++  std::string error;
++  return TrySendKeyEvent(ic_, event, out, &error);
++}
++
++// Called by the session while it decides a Japanese segment is finished: type
++// the letters into a clean Mozc and take its first conversion.
++std::string MozcState::FreezeJapaneseRaw(const std::string& raw) {
++  CancelCallback();
++  mixed_suppress_ = true;
++  mozc::commands::Output output;
++  std::string error;
++  TrySendCommand(mozc::commands::SessionCommand::REVERT, &output, &error);
++  std::string typed;
++  for (char c : raw) {
++    if (SendReplayChar(c, &output)) {
++      typed = PreeditValue(output);
++    }
++  }
++  std::string converted;
++  if (!typed.empty() &&
++      SendReplaySpecial(mozc::commands::KeyEvent::SPACE, &output)) {
++    converted = PreeditValue(output);
++  }
++  TrySendCommand(mozc::commands::SessionCommand::REVERT, &output, &error);
++  mixed_suppress_ = false;
++  mixed_in_conversion_ = false;
++  return converted.empty() ? typed : converted;
++}
++
++// Drop Mozc's composition and type the session's current Japanese segment
++// again, so Mozc shows exactly that.
++void MozcState::ReplayJapaneseRaw(bool press_f6) {
++  CancelCallback();
++  mixed_suppress_ = true;
++  mozc::commands::Output output;
++  std::string error;
++  TrySendCommand(mozc::commands::SessionCommand::REVERT, &output, &error);
++  bool sent = false;
++  for (char c : mixed_->active_raw()) {
++    sent = SendReplayChar(c, &output) || sent;
++  }
++  if (press_f6 && sent) {
++    SendReplaySpecial(mozc::commands::KeyEvent::F6, &output);
++  }
++  mixed_suppress_ = false;
++  if (sent) {
++    ParseResponse(output);
++  } else {
++    ClearAll();
++    DrawAll();
++  }
++}
++
++void MozcState::DrawMixedEnglishPreedit() {
++  mixed_in_conversion_ = false;
++  ClearAll();
++  const std::string text = mixed_->EnglishPreedit();
++  Text preedit;
++  if (!text.empty()) {
++    preedit.append(text, TextFormatFlag::Underline);
++    preedit.setCursor(static_cast<int>(text.size()));
++  }
++  preedit_ = std::move(preedit);
++  DrawAll();
++}
++
++void MozcState::CommitMixedText(const std::string& text) {
++  if (!text.empty()) {
++    ic_->commitString(text);
++    RememberCommitted(text);
++  }
++  mixed_in_conversion_ = false;
++  ClearAll();
++  DrawAll();
++}
++
++std::optional<bool> MozcState::ApplyMixedAction(
++    natsc::mixed::MixedSession::Action action) {
++  using Action = natsc::mixed::MixedSession::Action;
++  switch (action) {
++    case Action::kForwardToMozc:
++      return std::nullopt;
++    case Action::kRedrawEnglish:
++      DrawMixedEnglishPreedit();
++      return true;
++    case Action::kRevertAndRedraw:
++      SilentRevert();
++      DrawMixedEnglishPreedit();
++      return true;
++    case Action::kReplayJapanese:
++      ReplayJapaneseRaw(false);
++      return true;
++    case Action::kReplayJapaneseF6:
++      ReplayJapaneseRaw(true);
++      return true;
++  }
++  return std::nullopt;
++}
++
++std::optional<bool> MozcState::ProcessMixedKey(KeySym sym, KeyStates state,
++                                               bool is_key_up,
++                                               std::optional<char>* restart) {
++  using natsc::mixed::MixedSession;
++  using Mode = MixedSession::Mode;
++  MixedSession& session = *mixed_;
++  // English text and frozen chunks live only here; Mozc has nothing to say.
++  const bool mixed_text =
++      session.mode() == Mode::kEnglish ||
++      (session.mode() == Mode::kIdle && !session.chunks().empty());
++  if (is_key_up) {
++    return mixed_text ? std::optional<bool>(false) : std::nullopt;
++  }
++  if (Key(sym, state).isModifier()) {
++    return mixed_text ? std::optional<bool>(false) : std::nullopt;
++  }
++
++  const uint32_t code = static_cast<uint32_t>(sym);
++  const bool command =
++      state.testAny(KeyStates{KeyState::Ctrl, KeyState::Alt, KeyState::Super});
++  const bool plain = !command && !state.test(KeyState::Shift);
++
++  if (code == FcitxKey_Escape && plain) {
++    if (!session.active() ||
++        (session.mode() == Mode::kJapanese && session.chunks().empty())) {
++      return std::nullopt;  // Mozc cancels its own composition
++    }
++    CancelCallback();
++    SilentRevert();
++    session.Reset();
++    ClearAll();
++    DrawAll();
++    return true;
++  }
++  if ((code == FcitxKey_Return || code == FcitxKey_KP_Enter) && plain) {
++    const auto commit =
++        session.OnEnter(MixedInEnglishContext(), mixed_in_conversion_);
++    if (!commit.handled) {
++      return std::nullopt;
++    }
++    if (commit.revert_mozc) {
++      SilentRevert();
++    }
++    CommitMixedText(commit.text);
++    return true;
++  }
++  if (code == FcitxKey_BackSpace && plain) {
++    if (session.mode() == Mode::kJapanese && mixed_in_conversion_) {
++      return std::nullopt;
++    }
++    return ApplyMixedAction(session.OnBackspace());
++  }
++  if (code == FcitxKey_F10 && plain) {
++    const auto action = session.OnF10(mixed_in_conversion_);
++    return action ? ApplyMixedAction(*action) : std::nullopt;
++  }
++  if (code == FcitxKey_F6 && plain) {
++    const auto action = session.OnF6();
++    return action ? ApplyMixedAction(*action) : std::nullopt;
++  }
++  if (code == FcitxKey_space && !command) {
++    return ApplyMixedAction(session.OnSpace(
++        MixedInEnglishContext(), mixed_in_conversion_,
++        state.test(KeyState::Shift)));
++  }
++  if (!command && code >= 0x20 && code <= 0x7e) {
++    const char c = static_cast<char>(code);
++    if (session.mode() == Mode::kJapanese && mixed_in_conversion_) {
++      // Mozc commits the conversion and starts again with this key.
++      if (natsc::mixed::IsAsciiLetter(c) ||
++          natsc::mixed::IsJapanesePassthroughChar(c)) {
++        *restart = c;
++      }
++      return std::nullopt;
++    }
++    const bool context =
++        session.mode() == Mode::kIdle ? MixedInEnglishContext() : false;
++    return ApplyMixedAction(session.OnChar(c, context));
++  }
++
++  // Any other key: Mozc will act on its own composition, or the English text
++  // is committed first so the key lands after it.
++  if (mixed_text) {
++    CommitMixedText(session.TakeText());
++  } else if (session.mode() == Mode::kJapanese) {
++    session.DisableDetection();
++  }
++  return std::nullopt;
++}
++
+ MozcClientInterface* MozcState::GetClient() const {
+   if (!client_) {
+     client_ = engine_->pool()->requestClient(ic_);

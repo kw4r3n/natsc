@@ -1,0 +1,31 @@
+--- a/src/unix/fcitx5/mozc_engine.h
++++ b/src/unix/fcitx5/mozc_engine.h
+@@ -92,6 +92,10 @@
+         this, "PreeditCursorPositionAtBeginning",
+         _("Fix embedded preedit cursor at the beginning of the preedit"),
+         false};
++    Option<bool> escapeDeactivates{
++        this, "EscapeDeactivates",
++        _("Turn off input method with Escape when nothing is being typed"),
++        false};
+     Option<Key> expand{this, "ExpandKey", _("Hotkey to expand usage"),
+                        Key("Control+Alt+H")};
+ 
+--- a/src/unix/fcitx5/mozc_engine.cc
++++ b/src/unix/fcitx5/mozc_engine.cc
+@@ -329,6 +329,15 @@
+                                   event.rawKey().states(), isJP,
+                                   event.isRelease())) {
+     event.filterAndAccept();
++    return;
++  }
++  // Mozc consumes Escape while composing, so this only fires on an empty
++  // preedit. Switching input methods (not Mozc's direct mode) matches the
++  // Fcitx trigger key that turns Natsc back on; the application still gets
++  // the key because it is left unaccepted.
++  if (*config_.escapeDeactivates && !event.isRelease() &&
++      event.key().check(FcitxKey_Escape)) {
++    instance_->deactivate();
+   }
+ }
+ 

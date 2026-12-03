@@ -1,0 +1,34 @@
+{
+  "server": {
+    "threads": 6,
+    "gpu_layers": "0",
+    "host": "127.0.0.1"
+  },
+  "fresh_profile_default_delay_ms": 200,
+  "tests": [
+    {
+      "args": [
+        "/usr/bin/python3",
+        "tests/smoke_model.py"
+      ],
+      "returncode": 0
+    },
+    {
+      "args": [
+        "build/smoke_fcitx",
+        "build/smoke"
+      ],
+      "returncode": 0
+    },
+    {
+      "args": [
+        "build/smoke_fcitx",
+        "build/smoke",
+        "--ai"
+      ],
+      "returncode": 0,
+      "last_key_to_ai_ms": 468.47
+    }
+  ],
+  "SIGTERM_cleanup": "all owned children reaped, scorer socket removed"
+}

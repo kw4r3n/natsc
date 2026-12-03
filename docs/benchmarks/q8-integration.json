@@ -1,0 +1,28 @@
+[
+  {
+    "args": [
+      "/usr/bin/python3",
+      "tests/smoke_model.py"
+    ],
+    "returncode": 0,
+    "expected_success": true
+  },
+  {
+    "args": [
+      "build/smoke_fcitx",
+      "build/smoke",
+      "--ai"
+    ],
+    "returncode": 0,
+    "expected_success": true
+  },
+  {
+    "args": [
+      "build/smoke_fcitx",
+      "build/smoke",
+      "--ai-paper"
+    ],
+    "returncode": -6,
+    "expected_success": false
+  }
+]

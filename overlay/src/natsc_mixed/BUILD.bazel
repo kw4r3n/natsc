@@ -1,0 +1,62 @@
+load("//:build_defs.bzl", "mozc_cc_library", "mozc_cc_test")
+
+package(default_visibility = ["//visibility:private"])
+
+mozc_cc_library(
+    name = "romaji",
+    srcs = ["romaji.cc"],
+    hdrs = ["romaji.h"],
+)
+
+mozc_cc_library(
+    name = "lexicon",
+    srcs = ["lexicon.cc"],
+    hdrs = ["lexicon.h"],
+    deps = ["@sqlite3"],
+)
+
+mozc_cc_library(
+    name = "learning_store",
+    srcs = ["learning_store.cc"],
+    hdrs = ["learning_store.h"],
+)
+
+mozc_cc_library(
+    name = "detector",
+    srcs = [
+        "detector.cc",
+        "session.cc",
+    ],
+    hdrs = [
+        "detector.h",
+        "session.h",
+    ],
+    deps = [
+        ":learning_store",
+        ":lexicon",
+        ":romaji",
+    ],
+)
+
+mozc_cc_library(
+    name = "mixed",
+    visibility = ["//unix/fcitx5:__pkg__"],
+    deps = [
+        ":detector",
+        ":learning_store",
+        ":lexicon",
+        ":romaji",
+    ],
+)
+
+mozc_cc_test(
+    name = "mixed_test",
+    srcs = ["mixed_test.cc"],
+    deps = [
+        ":detector",
+        ":learning_store",
+        ":lexicon",
+        ":romaji",
+        "//testing:gunit_main",
+    ],
+)

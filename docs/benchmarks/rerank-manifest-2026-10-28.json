@@ -1,0 +1,49 @@
+{
+  "upstream": {
+    "mozkey": {
+      "url": "https://github.com/koyasi777/mozkey.git",
+      "commit": "51958b25efb758f6ab702f84a329369c8fca02f7"
+    },
+    "llama.cpp": {
+      "url": "https://github.com/ggml-org/llama.cpp.git",
+      "commit": "16d222fc5ead59d20039501a37251c9ed457a454"
+    },
+    "fcitx-mozc": {
+      "url": "https://github.com/fcitx/mozc.git",
+      "commit": "58def27523e896b2d55f18c7e2a1604434b6d959"
+    }
+  },
+  "mozc_build_mode": "Bazel fastbuild (unoptimized initial extraction binary)",
+  "llama_build_mode": "Release/native CPU static libraries",
+  "scorer_flags": "-O3 -std=c++20 -Wall -Wextra -Werror",
+  "files": {
+    "experiments/candidate-rerank/score_candidates.cc": {
+      "sha256": "7f582d8957994046d590344710015d08f3b5f8aa790cab75b0b506ba992199da",
+      "bytes": 9901
+    },
+    "experiments/candidate-rerank/mozc_candidates.cc": {
+      "sha256": "7568e29049d2f09520a477bd5b26b6c32129017f7dfccc168fe6c9555d563906",
+      "bytes": 4222
+    },
+    "experiments/candidate-rerank/BUILD.bazel": {
+      "sha256": "b6ae02d1fce209d5cf7f5168f1925e5bf31ca9f5b43796c925811b9a232b316c",
+      "bytes": 454
+    },
+    "experiments/candidate-rerank/benchmark.py": {
+      "sha256": "ddef8c3c27093d52ee3fbb80c6258e6e53c8314927e6890b65ccf2089864304e",
+      "bytes": 10906
+    },
+    "build/benchmark/rerank-mozc-candidates": {
+      "sha256": "f81cb2928afedd2054ab9b288f3f6f3e9e65e476ce82d6c59c7c65c857d83148",
+      "bytes": 25654016
+    },
+    "build/benchmark/rerank-scorer": {
+      "sha256": "1a138ea0940625d0865f152f3f4726270203c0430b39646d303e0a8d14ea8a36",
+      "bytes": 5932112
+    },
+    "build/models/jinen-v2-small-Q5_K_M.gguf": {
+      "sha256": "80482707513d6b67dafc31774371cf95d765542abf8d74eebf5f32f92d788bd3",
+      "bytes": 81117824
+    }
+  }
+}

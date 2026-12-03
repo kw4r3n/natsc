@@ -1,0 +1,364 @@
+{
+  "date": "2026-10-28",
+  "result": "passed",
+  "method": "Real Fcitx testfrontend key input, candidate selection + Enter, instance.save() -> Mozc SYNC_DATA, independent-process restart",
+  "addon_sha256": "abeb85e056140bb1872c33aa2c320bc04e7a9cbc287b11f5cb01ef2ed65d455e",
+  "probe_sha256": "056a1a12b90934439ee40466115cacb3b6e6e684c5d397f05ac94524ae13f35b",
+  "log_directory": "build/benchmark/japanese-learning-kelw45pi",
+  "scope": "Explicit Japanese conversion with no surrounding document text; no AI result was adopted",
+  "scorer_socket_absent": true,
+  "cases": [
+    {
+      "romaji": "koushou",
+      "selected": "公証",
+      "initial_rank_1_based": 2,
+      "before": {
+        "phase": "before",
+        "preedit": "交渉",
+        "candidates": [
+          "交渉",
+          "公証",
+          "考証",
+          "公称",
+          "校章",
+          "鉱床",
+          "高尚",
+          "工廠",
+          "口承"
+        ]
+      },
+      "after_selection": {
+        "phase": "after_selection",
+        "preedit": "公証",
+        "candidates": [
+          "公証",
+          "交渉",
+          "考証",
+          "公称",
+          "校章",
+          "鉱床",
+          "高尚",
+          "工廠",
+          "口承"
+        ]
+      },
+      "fresh_process_same_profile": {
+        "phase": "before",
+        "preedit": "公証",
+        "candidates": [
+          "公証",
+          "交渉",
+          "考証",
+          "公称",
+          "校章",
+          "鉱床",
+          "高尚",
+          "工廠",
+          "口承"
+        ]
+      },
+      "fresh_profile_control": {
+        "phase": "before",
+        "preedit": "交渉",
+        "candidates": [
+          "交渉",
+          "公証",
+          "考証",
+          "公称",
+          "校章",
+          "鉱床",
+          "高尚",
+          "工廠",
+          "口承"
+        ]
+      },
+      "persisted_files_bytes": {
+        ".encrypt_key.db": 32,
+        ".history.db": 80,
+        "boundary.db": 80012,
+        "cform.db": 2060,
+        "config1.db": 88,
+        "segment.db": 320012
+      }
+    },
+    {
+      "romaji": "hashi",
+      "selected": "箸",
+      "initial_rank_1_based": 2,
+      "before": {
+        "phase": "before",
+        "preedit": "橋",
+        "candidates": [
+          "橋",
+          "箸",
+          "はし",
+          "端",
+          "ハシ",
+          "🌉",
+          "🍜",
+          "🥡",
+          "🥢"
+        ]
+      },
+      "after_selection": {
+        "phase": "after_selection",
+        "preedit": "箸",
+        "candidates": [
+          "箸",
+          "橋",
+          "はし",
+          "端",
+          "ハシ",
+          "🌉",
+          "🍜",
+          "🥡",
+          "🥢"
+        ]
+      },
+      "fresh_process_same_profile": {
+        "phase": "before",
+        "preedit": "箸",
+        "candidates": [
+          "箸",
+          "橋",
+          "はし",
+          "端",
+          "ハシ",
+          "🌉",
+          "🍜",
+          "🥡",
+          "🥢"
+        ]
+      },
+      "fresh_profile_control": {
+        "phase": "before",
+        "preedit": "橋",
+        "candidates": [
+          "橋",
+          "箸",
+          "はし",
+          "端",
+          "ハシ",
+          "🌉",
+          "🍜",
+          "🥡",
+          "🥢"
+        ]
+      },
+      "persisted_files_bytes": {
+        ".encrypt_key.db": 32,
+        ".history.db": 80,
+        "boundary.db": 80012,
+        "cform.db": 2060,
+        "config1.db": 88,
+        "segment.db": 320012
+      }
+    },
+    {
+      "romaji": "kikan",
+      "selected": "機関",
+      "initial_rank_1_based": 2,
+      "before": {
+        "phase": "before",
+        "preedit": "期間",
+        "candidates": [
+          "期間",
+          "機関",
+          "帰還",
+          "基幹",
+          "器官",
+          "旗艦",
+          "気管",
+          "聞かん",
+          "既刊"
+        ]
+      },
+      "after_selection": {
+        "phase": "after_selection",
+        "preedit": "機関",
+        "candidates": [
+          "機関",
+          "期間",
+          "帰還",
+          "基幹",
+          "器官",
+          "旗艦",
+          "気管",
+          "聞かん",
+          "既刊"
+        ]
+      },
+      "fresh_process_same_profile": {
+        "phase": "before",
+        "preedit": "機関",
+        "candidates": [
+          "機関",
+          "期間",
+          "帰還",
+          "基幹",
+          "器官",
+          "旗艦",
+          "気管",
+          "聞かん",
+          "既刊"
+        ]
+      },
+      "fresh_profile_control": {
+        "phase": "before",
+        "preedit": "期間",
+        "candidates": [
+          "期間",
+          "機関",
+          "帰還",
+          "基幹",
+          "器官",
+          "旗艦",
+          "気管",
+          "聞かん",
+          "既刊"
+        ]
+      },
+      "persisted_files_bytes": {
+        ".encrypt_key.db": 32,
+        ".history.db": 80,
+        "boundary.db": 80012,
+        "cform.db": 2060,
+        "config1.db": 88,
+        "segment.db": 320012
+      }
+    }
+  ],
+  "dictionary_live_reload": {
+    "same_process": [
+      {
+        "phase": "before_pending_selection",
+        "preedit": "交渉",
+        "candidates": [
+          "交渉",
+          "公証",
+          "考証",
+          "公称",
+          "校章",
+          "鉱床",
+          "高尚",
+          "工廠",
+          "口承"
+        ]
+      },
+      {
+        "phase": "after_pending_selection",
+        "preedit": "公証",
+        "candidates": [
+          "公証",
+          "交渉",
+          "考証",
+          "公称",
+          "校章",
+          "鉱床",
+          "高尚",
+          "工廠",
+          "口承"
+        ]
+      },
+      {
+        "phase": "after_failed_history_save",
+        "preedit": "公証",
+        "candidates": [
+          "公証",
+          "交渉",
+          "考証",
+          "公称",
+          "校章",
+          "鉱床",
+          "高尚",
+          "工廠",
+          "口承"
+        ]
+      },
+      {
+        "phase": "before_dictionary_add",
+        "preedit": "夏すく辞書登録",
+        "candidates": [
+          "夏",
+          "無つ",
+          "なつ",
+          "ナツ",
+          "🀧",
+          "🎐",
+          "奈津",
+          "奈都",
+          "菜津"
+        ]
+      },
+      {
+        "phase": "after_dictionary_add",
+        "preedit": "検証用Natsc登録語",
+        "candidates": [
+          "検証用Natsc登録語",
+          "なつすくじしょとうろく",
+          "ナツスクジショトウロク",
+          "natsusukujishotouroku",
+          "NATSUSUKUJISHOTOUROKU",
+          "Natsusukujishotouroku",
+          "ｎａｔｓｕｓｕｋｕｊｉｓｈｏｔｏｕｒｏｋｕ",
+          "ＮＡＴＳＵＳＵＫＵＪＩＳＨＯＴＯＵＲＯＫＵ",
+          "Ｎａｔｓｕｓｕｋｕｊｉｓｈｏｔｏｕｒｏｋｕ"
+        ]
+      },
+      {
+        "phase": "after_dictionary_remove",
+        "preedit": "夏すく辞書登録",
+        "candidates": [
+          "夏",
+          "無つ",
+          "なつ",
+          "ナツ",
+          "🀧",
+          "🎐",
+          "奈津",
+          "奈都",
+          "菜津"
+        ]
+      },
+      {
+        "phase": "after_dictionary_reload_learning",
+        "preedit": "公証",
+        "candidates": [
+          "公証",
+          "交渉",
+          "考証",
+          "公称",
+          "校章",
+          "鉱床",
+          "高尚",
+          "工廠",
+          "口承"
+        ]
+      }
+    ],
+    "fresh_process_pending_choice": {
+      "phase": "before",
+      "preedit": "公証",
+      "candidates": [
+        "公証",
+        "交渉",
+        "考証",
+        "公称",
+        "校章",
+        "鉱床",
+        "高尚",
+        "工廠",
+        "口承"
+      ]
+    },
+    "history_save_failure_injected_and_observed": true,
+    "history_absent_until_fault_removed": true,
+    "history_created_after_fault_removed_bytes": 80,
+    "cli_sha256": "49272b7f267bae3df0ff9078a62469bc7c89b436e5a6173483a3718ec7e0f955"
+  },
+  "not_checked": [
+    "all homophones and document contexts",
+    "general application daily use",
+    "AI candidate ranking interaction"
+  ]
+}

@@ -1,0 +1,32 @@
+{
+  "llama_cpp_revision": "16d222fc5ead59d20039501a37251c9ed457a454",
+  "compiler": "GCC 16.2.1",
+  "build_type": "Release",
+  "GGML_NATIVE": true,
+  "GGML_CUDA": false,
+  "GGML_VULKAN": true,
+  "BUILD_SHARED_LIBS": false,
+  "SPIRV-Headers": {
+    "commit": "fbf86836a9b1966586faf7be7bb8a6440e156d62",
+    "archive_sha256": "25198fd01717ec1d9b2b260f144fecba1265c51dcc8531ef98008e7b4dbb7e44",
+    "url": "https://github.com/KhronosGroup/SPIRV-Headers/tree/fbf86836a9b1966586faf7be7bb8a6440e156d62"
+  },
+  "CUDA_note": "No CUDA toolkit/nvcc installed; Vulkan selected using existing Vulkan development tools. CUDA toolkit was not downloaded.",
+  "dependency_install_scope": "build/benchmark/runtime-vulkan-deps only, no system packages changed",
+  "build_include_environment": "CPLUS_INCLUDE_PATH=$PWD/build/benchmark/runtime-vulkan-deps/include",
+  "cmake_prefix_path": "$PWD/build/benchmark/runtime-vulkan-deps",
+  "vulkan_devices": "Available devices:\n  Vulkan0: NVIDIA GeForce RTX 3080 Ti (12534 MiB, 10161 MiB free)",
+  "vulkan_version": "version: 0.1.0-dev (build 1, commit 16d222f)\nbuilt with GNU 16.2.1 for Linux x86_64",
+  "cmake_flags": [
+    "-DCMAKE_BUILD_TYPE=Release",
+    "-DBUILD_SHARED_LIBS=OFF",
+    "-DGGML_NATIVE=ON",
+    "-DGGML_CUDA=OFF",
+    "-DGGML_VULKAN=ON",
+    "-DGGML_CCACHE=OFF",
+    "-DLLAMA_BUILD_TESTS=OFF",
+    "-DLLAMA_BUILD_EXAMPLES=OFF",
+    "-DLLAMA_BUILD_SERVER=ON",
+    "-DLLAMA_OPENSSL=OFF"
+  ]
+}

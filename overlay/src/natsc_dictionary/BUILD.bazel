@@ -1,0 +1,14 @@
+load("//:build_defs.bzl", "mozc_cc_binary")
+
+mozc_cc_binary(
+    name = "natsc_dictionary",
+    srcs = ["main.cc"],
+    deps = [
+        "//base:util",
+        "//dictionary:user_dictionary_storage",
+        "//dictionary:user_dictionary_util",
+        "//natsc_profile:profile",
+        "//protocol:user_dictionary_storage_cc_proto",
+        "@com_google_absl//absl/status",
+    ],
+)

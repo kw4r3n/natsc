@@ -1,0 +1,46 @@
+{
+  "model": "jinen-v2-small-Q5_K_M",
+  "backend": "CPU",
+  "threads": 4,
+  "input": "haisha",
+  "context": "車が壊れたので",
+  "expected": "廃車",
+  "timing": "last key delivery to AI preedit update, excluding engine startup",
+  "runs": {
+    "700": {
+      "elapsed_ms": [
+        2036.25,
+        2001.97,
+        1975.39
+      ],
+      "median_ms": 2001.97
+    },
+    "300": {
+      "elapsed_ms": [
+        1722.1,
+        1700.73,
+        1890.84
+      ],
+      "median_ms": 1722.1
+    },
+    "200": {
+      "elapsed_ms": [
+        1488.53,
+        1490.03,
+        1488.01
+      ],
+      "median_ms": 1488.53
+    },
+    "100": {
+      "elapsed_ms": [
+        1470.29,
+        1467.39,
+        1476.0
+      ],
+      "median_ms": 1470.29
+    }
+  },
+  "addon_sha256": "451d488ad9aff6e40fbd58848728b79454dc432c14c09ced4805c439b8f23dc3",
+  "mozc_compilation_mode": "fastbuild",
+  "reverse_lookup_index": false
+}

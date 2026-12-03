@@ -1,0 +1,29 @@
+{
+  "retrieved": "2026-10-28",
+  "sources": [
+    {
+      "code": "deu",
+      "url": "https://downloads.tatoeba.org/exports/per_language/deu/deu_sentences_detailed.tsv.bz2",
+      "upstream_bytes": 17694505,
+      "upstream_sha256": "ec742488bb6fdd6e827a954141ab1aaa5650f5d9b2099837e91f310d3cfc5384",
+      "file": "deu_sentences_detailed_50k.tsv.bz2",
+      "size_bytes": 1076416,
+      "sha256": "2a331169b01e8d1a7d22aa0573f9276735a1af76e479ba268420115b37b777ac",
+      "rows": 50000,
+      "selection": "first 50,000 rows with a named owner, in upstream export order; original six columns retained",
+      "license": "CC-BY-2.0-FR"
+    },
+    {
+      "code": "hun",
+      "url": "https://downloads.tatoeba.org/exports/per_language/hun/hun_sentences_detailed.tsv.bz2",
+      "upstream_bytes": 9100900,
+      "upstream_sha256": "09380eb48c5d88ee42f8e99ecb48df9c430314fa5998506267ec716d94e9571d",
+      "file": "hun_sentences_detailed_50k.tsv.bz2",
+      "size_bytes": 1065772,
+      "sha256": "efa91faeb41463957206d4d7d61211b048aa550ee8e6f68c4e903f13f7fda64e",
+      "rows": 50000,
+      "selection": "first 50,000 rows with a named owner, in upstream export order; original six columns retained",
+      "license": "CC-BY-2.0-FR"
+    }
+  ]
+}

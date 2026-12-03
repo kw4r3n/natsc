@@ -1,0 +1,14 @@
+{
+  "mozkey": {
+    "url": "https://github.com/koyasi777/mozkey.git",
+    "commit": "51958b25efb758f6ab702f84a329369c8fca02f7"
+  },
+  "llama.cpp": {
+    "url": "https://github.com/ggml-org/llama.cpp.git",
+    "commit": "16d222fc5ead59d20039501a37251c9ed457a454"
+  },
+  "fcitx-mozc": {
+    "url": "https://github.com/fcitx/mozc.git",
+    "commit": "58def27523e896b2d55f18c7e2a1604434b6d959"
+  }
+}

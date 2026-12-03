@@ -1,0 +1,18 @@
+load("//:build_defs.bzl", "mozc_cc_binary")
+
+mozc_cc_binary(
+    name = "mozc_candidates",
+    srcs = ["mozc_candidates.cc"],
+    deps = [
+        "//base:system_util",
+        "//base:util",
+        "//config:config_handler",
+        "//composer",
+        "//converter:segments",
+        "//data_manager",
+        "//engine",
+        "//protocol:commands_cc_proto",
+        "//protocol:config_cc_proto",
+        "//request:conversion_request",
+    ],
+)

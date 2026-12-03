@@ -1,0 +1,22 @@
+{
+  "runtime": "<home>/.local/share/natsc/runtime",
+  "service": [
+    "ActiveState=active",
+    "UnitFileState=enabled",
+    "ExecStart=/usr/bin/python3 <home>/.local/share/natsc/runtime/scripts/run_local.py",
+    "WorkingDirectory=<home>"
+  ],
+  "workers": {
+    "llama-server": "<home>/.local/share/natsc/runtime/build/runtime/bin/llama-server",
+    "natsc_scorer": "<home>/.local/share/natsc/runtime/build/mozkey/src/bazel-bin/zenz_scorer/natsc_scorer"
+  },
+  "model_cases_passed": 4,
+  "dictionary_list_passed": true,
+  "copied_source_removal_test_passed": true,
+  "python_tests_passed": 36,
+  "fcitx_restarted": false,
+  "publication_rollback_test_passed": true,
+  "keyboard_interrupt_rollback_test_passed": true,
+  "custom_service_preservation_test_passed": true,
+  "restart_immediate_probe_needed_readiness_wait": true
+}

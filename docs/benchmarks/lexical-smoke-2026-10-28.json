@@ -1,0 +1,26 @@
+{
+  "date": "2026-10-28",
+  "fcitx_version": "5.1.23",
+  "profile": "isolated temporary profile under build/lexical",
+  "normal_fcitx_configuration_changed": false,
+  "runtime_network_required": false,
+  "input_history_written": false,
+  "checks": [
+    "English prefix completion and Tab commit",
+    "English hellp -> hello with explicit selection",
+    "Literal Space preserves misspelling",
+    "English context and -> the",
+    "French context sur -> les",
+    "French bonjor -> bonjour with explicit selection",
+    "Unicode accent prefix and Backspace",
+    "Titlecase and uppercase completion",
+    "NFD accent prefix",
+    "Stale candidates rejected after reset and sensitive change",
+    "Password/Sensitive/NoSpellCheck bypass and clear",
+    "Focus-out commits original text exactly once",
+    "Switch language with active preedit/context/candidates and without Escape: literal committed once, old-language candidates rejected",
+    "Unknown dictionary returns unconsumed key"
+  ],
+  "functional_scenario_elapsed_ms": 278,
+  "caveat": "Elapsed time includes cold dictionary load and whole synthetic scenario; not a per-key performance benchmark."
+}

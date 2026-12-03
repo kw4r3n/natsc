@@ -1,0 +1,827 @@
+diff --git a/src/gui/base/util.cc b/src/gui/base/util.cc
+index 7b2f0c2..9f2ef06 100644
+--- a/src/gui/base/util.cc
++++ b/src/gui/base/util.cc
+@@ -75,7 +75,7 @@ void InstallDefaultTranslator() {
+ 
+   // Load "<translation_path>/qt_<lang>.qm" from a qrc file.
+   bool loaded = translator->load(
+-      QLocale::system(), QLatin1String("qt"), QLatin1String("_"),
++      QLocale(), QLatin1String("qt"), QLatin1String("_"),
+       QLibraryInfo::path(QLibraryInfo::TranslationsPath),
+       QLatin1String(".qm"));
+   if (loaded) {
+@@ -118,7 +118,7 @@ void GuiUtil::InstallTranslator(absl::string_view resource_name) {
+ 
+   // Load ":/<resource_name>_<lang>.qm" from a qrc file.
+   if (translator->load(
+-          QLocale::system(),
++          QLocale(),
+           QLatin1String(resource_name.data(), resource_name.size()),
+           QLatin1String("_"), QLatin1String(":/"), QLatin1String(".qm"))) {
+     qApp->installTranslator(translator.get());
+diff --git a/src/gui/config_dialog/BUILD.bazel b/src/gui/config_dialog/BUILD.bazel
+index ec79a87..14d8b2f 100644
+--- a/src/gui/config_dialog/BUILD.bazel
++++ b/src/gui/config_dialog/BUILD.bazel
+@@ -211,6 +211,7 @@ mozc_cc_qt_library(
+         ":uic_keybinding_editor",
+     ],
+     deps = [
++        "//natsc_settings:ui_language",
+         ":combobox_delegate",
+         "//base:config_file_stream",
+         "//base:file_stream",
+diff --git a/src/gui/config_dialog/config_dialog.cc b/src/gui/config_dialog/config_dialog.cc
+index d4bced0..3db88dd 100644
+--- a/src/gui/config_dialog/config_dialog.cc
++++ b/src/gui/config_dialog/config_dialog.cc
+@@ -375,16 +375,19 @@ ConfigDialog::ConfigDialog()
+   liveConversionDelaySpinBox->setRange(0, 1000);
+   liveConversionDelaySpinBox->setSingleStep(1);
+   liveConversionDelaySpinBox->setSuffix(QString::fromUtf8(" ms"));
+-  liveConversionDelaySpinBox->setSpecialValueText(QString::fromUtf8("即時"));
++  liveConversionDelaySpinBox->setSpecialValueText(
++      QCoreApplication::translate("ConfigDialog", "即時"));
+ 
+   liveConversionMinKeyLengthSpinBox->setRange(1, 20);
+   liveConversionMinKeyLengthSpinBox->setSingleStep(1);
+-  liveConversionMinKeyLengthSpinBox->setSuffix(QString::fromUtf8(" 文字"));
++  liveConversionMinKeyLengthSpinBox->setSuffix(
++      QCoreApplication::translate("ConfigDialog", " 文字"));
+ 
+   zenzLiveCorrectionDelaySpinBox->setRange(0, 5000);
+   zenzLiveCorrectionDelaySpinBox->setSingleStep(1);
+   zenzLiveCorrectionDelaySpinBox->setSuffix(QString::fromUtf8(" ms"));
+-  zenzLiveCorrectionDelaySpinBox->setSpecialValueText(QString::fromUtf8("即時"));
++  zenzLiveCorrectionDelaySpinBox->setSpecialValueText(
++      QCoreApplication::translate("ConfigDialog", "即時"));
+ 
+   zenzDeferredPresentationTimeoutSpinBox->setRange(0, 3000);
+   zenzDeferredPresentationTimeoutSpinBox->setSingleStep(50);
+@@ -393,7 +396,8 @@ ConfigDialog::ConfigDialog()
+ 
+   zenzLiveCorrectionMinKeyLengthSpinBox->setRange(2, 20);
+   zenzLiveCorrectionMinKeyLengthSpinBox->setSingleStep(1);
+-  zenzLiveCorrectionMinKeyLengthSpinBox->setSuffix(QString::fromUtf8(" 文字"));
++  zenzLiveCorrectionMinKeyLengthSpinBox->setSuffix(
++      QCoreApplication::translate("ConfigDialog", " 文字"));
+ 
+   zenzLiveCorrectionProfileLineEdit->setMaxLength(128);
+   zenzLiveCorrectionTopicLineEdit->setMaxLength(128);
+@@ -403,9 +407,9 @@ ConfigDialog::ConfigDialog()
+   zenzLiveCorrectionRightContextLengthSpinBox->setRange(0, 128);
+   zenzLiveCorrectionRightContextLengthSpinBox->setSingleStep(1);
+   zenzLiveCorrectionRightContextLengthSpinBox->setSuffix(
+-      QString::fromUtf8(" 文字"));
++      QCoreApplication::translate("ConfigDialog", " 文字"));
+   zenzLiveCorrectionRightContextLengthSpinBox->setSpecialValueText(
+-      QString::fromUtf8("使わない"));
++      QCoreApplication::translate("ConfigDialog", "使わない"));
+ 
+   zenzFeedbackMinKeyLengthSpinBox->setRange(1, 20);
+   zenzFeedbackMinKeyLengthSpinBox->setSingleStep(1);
+@@ -521,6 +525,22 @@ ConfigDialog::ConfigDialog()
+   candidateRubyFontLabel->hide();
+   candidateRubyFontComboBox->hide();
+   showLiveConversionRubyWindow->hide();
++
++  // ZenzFeedbackStore is stubbed out on Linux, so hide rows 30-38 feedback
++  // controls while keeping zenzMozcHistoryLearningCheckBox (row 29).
++  zenzFeedbackLearningSubsectionWidget->hide();
++  zenzFeedbackRecordingCheckBox->hide();
++  zenzFeedbackReuseCheckBox->hide();
++  zenzFeedbackAutoBlockCheckBox->hide();
++  zenzFeedbackAutoBlockRejectThresholdLabel->hide();
++  zenzFeedbackAutoBlockRejectThresholdSpinBox->hide();
++  zenzFeedbackAutoBlockMinimumRejectPercentageLabel->hide();
++  zenzFeedbackAutoBlockMinimumRejectPercentageSpinBox->hide();
++  zenzFeedbackMinKeyLengthCheckBox->hide();
++  zenzFeedbackMinKeyLengthLabel->hide();
++  zenzFeedbackMinKeyLengthSpinBox->hide();
++  zenzFeedbackDataLabel->hide();
++  editZenzFeedbackButton->hide();
+ #endif  // !defined(_WIN32) && !defined(__APPLE__)
+ 
+   // Reset texts explicitly for translations.
+@@ -1374,6 +1394,7 @@ QString ToQString(absl::string_view s) {
+   return QString::fromUtf8(s.data(), static_cast<int>(s.size()));
+ }
+ 
++#if defined(_WIN32) || defined(__APPLE__)
+ QString FeedbackReasonLabel(absl::string_view reason) {
+   if (reason == "feedback_preferred") {
+     return QString::fromUtf8("優先スコアあり");
+@@ -1484,6 +1505,7 @@ void ShowJapaneseCritical(QWidget* parent,
+   message_box.setDefaultButton(ok_button);
+   message_box.exec();
+ }
++#endif  // _WIN32 || __APPLE__
+ 
+ #ifdef _WIN32
+ int RunPowerShellScript(const std::wstring& script) {
+@@ -1632,6 +1654,7 @@ std::wstring BuildRestoreDefaultImeScript() {
+ }
+ #endif  // _WIN32
+ 
++#if defined(_WIN32) || defined(__APPLE__)
+ void ShowZenzFeedbackManagementDialog(QWidget* parent,
+                                       const config::Config& current_config) {
+   QDialog dialog(parent);
+@@ -2214,6 +2237,9 @@ void ShowZenzFeedbackManagementDialog(QWidget* parent,
+   reload_table();
+   dialog.exec();
+ }
++#else
++void ShowZenzFeedbackManagementDialog(QWidget*, const config::Config&) {}
++#endif  // _WIN32 || __APPLE__
+ 
+ #ifdef _WIN32
+ void NotifyDisplayAttributeUpdate() {
+@@ -4820,7 +4846,8 @@ void ConfigDialog::SelectPreeditColor() {
+   const uint32_t current_rgb = GetColorButtonRgb(button, 0x000000);
+   const QColor selected_color =
+       QColorDialog::getColor(RgbHexToQColor(current_rgb), this,
+-                            QString::fromUtf8("未確定文字の色を選択"));
++                            QCoreApplication::translate("ConfigDialog",
++                                "未確定文字の色を選択"));
+ 
+   if (!selected_color.isValid()) {
+     return;
+diff --git a/src/gui/config_dialog/config_dialog_en.qtts b/src/gui/config_dialog/config_dialog_en.qtts
+index e3bf0e0..bc460c7 100644
+--- a/src/gui/config_dialog/config_dialog_en.qtts
++++ b/src/gui/config_dialog/config_dialog_en.qtts
+@@ -770,6 +770,204 @@
+         <source>管理...</source>
+         <translation>Manage...</translation>
+     </message>
++    <message>
++        <location filename="config_dialog.ui" line="0"/>
++        <source>Zenz 学習（Mozc変換履歴）</source>
++        <translation>Zenz learning (Mozc conversion history)</translation>
++    </message>
++    <message>
++        <location filename="config_dialog.ui" line="0"/>
++        <source>入力中の未確定文字列を、文字が入力されるたびに自動で変換します。</source>
++        <translation>Automatically converts the composing text each time a character is typed.</translation>
++    </message>
++    <message>
++        <location filename="config_dialog.ui" line="0"/>
++        <source>ライブ変換を有効にする</source>
++        <translation>Enable live conversion</translation>
++    </message>
++    <message>
++        <location filename="config_dialog.ui" line="0"/>
++        <source>文字入力後、ライブ変換を開始するまでの待ち時間です。0 ms にすると即時変換します。</source>
++        <translation>Delay after typing before live conversion starts. Set to 0 ms to convert immediately.</translation>
++    </message>
++    <message>
++        <location filename="config_dialog.ui" line="0"/>
++        <source>ライブ変換の遅延</source>
++        <translation>Live conversion delay</translation>
++    </message>
++    <message>
++        <location filename="config_dialog.ui" line="0"/>
++        <location filename="config_dialog.cc" line="0"/>
++        <source>即時</source>
++        <translation>Immediate</translation>
++    </message>
++    <message>
++        <location filename="config_dialog.ui" line="0"/>
++        <location filename="config_dialog.cc" line="0"/>
++        <source> 文字</source>
++        <translation> chars</translation>
++    </message>
++    <message>
++        <location filename="config_dialog.ui" line="0"/>
++        <source>句読点・記号の単打確定を有効にする</source>
++        <translation>Commit immediately when a punctuation mark or symbol is typed</translation>
++    </message>
++    <message>
++        <location filename="config_dialog.ui" line="0"/>
++        <source>（</source>
++        <translation>（</translation>
++    </message>
++    <message>
++        <location filename="config_dialog.ui" line="0"/>
++        <source>）</source>
++        <translation>）</translation>
++    </message>
++    <message>
++        <location filename="config_dialog.ui" line="0"/>
++        <source>「</source>
++        <translation>「</translation>
++    </message>
++    <message>
++        <location filename="config_dialog.ui" line="0"/>
++        <source>」</source>
++        <translation>」</translation>
++    </message>
++    <message>
++        <location filename="config_dialog.ui" line="0"/>
++        <source>・</source>
++        <translation>・</translation>
++    </message>
++    <message>
++        <location filename="config_dialog.ui" line="0"/>
++        <source>ライブ変換結果に対して、ローカルの Zenz モデルで文脈補正を行います。</source>
++        <translation>Applies context-aware correction to live conversion results using the local Zenz model.</translation>
++    </message>
++    <message>
++        <location filename="config_dialog.ui" line="0"/>
++        <source>Zenz ライブ補正を有効にする</source>
++        <translation>Enable Zenz live correction</translation>
++    </message>
++    <message>
++        <location filename="config_dialog.ui" line="0"/>
++        <source>Zenz の最終候補を逆変換し、入力した読み全体との一致を検証します。読みが一致しない場合や確認できない場合は、通常の Mozc 変換結果に戻します。正しい候補や保存済みフィードバックによる補正が採用されない場合があり、処理時間が増えることがあります。初期値はオフです。</source>
++        <translation>Reverse-converts the final Zenz candidate and verifies that it matches the entire typed reading. If the reading does not match or cannot be verified, the normal Mozc conversion result is used instead. Correct candidates and corrections from saved feedback may not be adopted, and processing time may increase. On by default.</translation>
++    </message>
++    <message>
++        <location filename="config_dialog.ui" line="0"/>
++        <source>厳密な読み保持（実験的）</source>
++        <translation>Strict reading preservation (experimental)</translation>
++    </message>
++    <message>
++        <location filename="config_dialog.ui" line="0"/>
++        <source>ライブ変換後、Zenz 補正を開始するまでの待ち時間です。</source>
++        <translation>Delay after live conversion before Zenz correction starts.</translation>
++    </message>
++    <message>
++        <location filename="config_dialog.ui" line="0"/>
++        <source>Zenz 補正開始の遅延</source>
++        <translation>Zenz correction start delay</translation>
++    </message>
++    <message>
++        <location filename="config_dialog.ui" line="0"/>
++        <source>ライブ変換後、Zenz 補正を開始するまでの待ち時間です。0 ms にすると即時補正します。</source>
++        <translation>Delay after live conversion before Zenz correction starts. Set to 0 ms to correct immediately.</translation>
++    </message>
++    <message>
++        <location filename="config_dialog.ui" line="0"/>
++        <source>Zenz 補正を開始する最小文字数です。短くすると補正機会は増えますが、誤補正も増える可能性があります。</source>
++        <translation>Minimum number of characters before Zenz correction starts. A smaller value gives more chances for correction but may also increase incorrect corrections.</translation>
++    </message>
++    <message>
++        <location filename="config_dialog.ui" line="0"/>
++        <source>Zenz 補正開始の最小文字数</source>
++        <translation>Minimum length for Zenz correction</translation>
++    </message>
++    <message>
++        <location filename="config_dialog.ui" line="0"/>
++        <source>Zenz 補正を開始する最小文字数です。</source>
++        <translation>Minimum number of characters before Zenz correction starts.</translation>
++    </message>
++    <message>
++        <location filename="config_dialog.ui" line="0"/>
++        <source>Zenz 補正を明示的に確定した場合、Mozc の通常変換履歴へ追加学習します。Zenz feedback の記録設定とは独立しています。Mozc 履歴学習が読み取り専用・無効の場合や、シークレット・保護入力では書き込みません。</source>
++        <translation>When a Zenz correction is explicitly committed, it is also learned into the normal Mozc conversion history. This is independent of the Zenz feedback recording setting. Nothing is written when Mozc history learning is read-only or disabled, or during incognito or protected input.</translation>
++    </message>
++    <message>
++        <location filename="config_dialog.ui" line="0"/>
++        <source>確定した Zenz 補正を Mozc の変換履歴に追加学習する</source>
++        <translation>Learn committed Zenz corrections into Mozc conversion history</translation>
++    </message>
++    <message>
++        <location filename="config_dialog.ui" line="0"/>
++        <source>Zenz 学習（補正フィードバック）</source>
++        <translation>Zenz learning (correction feedback)</translation>
++    </message>
++    <message>
++        <location filename="config_dialog.ui" line="0"/>
++        <source>Zenz 補正の採用・却下を記録し、保存済みの評価を候補順位や自動ブロックの判定に利用します。Mozc の通常変換履歴とは別に管理されます。</source>
++        <translation>Records accepted and rejected Zenz corrections and uses the saved results for candidate ranking and auto-block decisions. This data is managed separately from the normal Mozc conversion history.</translation>
++    </message>
++    <message>
++        <location filename="config_dialog.ui" line="0"/>
++        <source>Zenz 補正の採用・却下をローカルの feedback データに記録します。保存済みデータを変換へ自動適用するかどうか、および Mozc 履歴へ追加学習するかどうかとは独立しています。</source>
++        <translation>Records accepted and rejected Zenz corrections in local feedback data. This is independent of whether saved data is automatically applied to conversion and whether corrections are also learned into Mozc history.</translation>
++    </message>
++    <message>
++        <location filename="config_dialog.ui" line="0"/>
++        <source>Zenz 補正の採用・却下を記録する</source>
++        <translation>Record accepted and rejected Zenz corrections</translation>
++    </message>
++    <message>
++        <location filename="config_dialog.ui" line="0"/>
++        <source>保存された採用・却下データに基づく候補順位の補正、保存済み補正の再利用、自動ブロックを有効にします。記録を停止しても既存データを利用できます。明示的な手動ブロックはこの設定がオフでも有効です。</source>
++        <translation>Enables candidate ranking adjustments based on saved accept/reject data, reuse of saved corrections, and auto-blocking. Existing data can still be used after recording is stopped. Explicit manual blocks remain effective even when this setting is off.</translation>
++    </message>
++    <message>
++        <location filename="config_dialog.ui" line="0"/>
++        <source>記録したフィードバックを変換に自動利用する</source>
++        <translation>Automatically use recorded feedback in conversion</translation>
++    </message>
++    <message>
++        <location filename="config_dialog.ui" line="0"/>
++        <source>自動ブロック判定に必要な最低拒否回数です。拒否割合の条件も同時に満たした場合だけ自動ブロックします。設定変更は既存のフィードバック学習データにも動的に反映されます。</source>
++        <translation>Minimum number of rejects required for auto-blocking. Auto-blocking occurs only when the reject-percentage condition is also met. Changes apply dynamically to existing feedback learning data.</translation>
++    </message>
++    <message>
++        <location filename="config_dialog.ui" line="0"/>
++        <source>短い読みでは Zenz feedback を自動適用しない</source>
++        <translation>Do not automatically apply Zenz feedback to short readings</translation>
++    </message>
++    <message>
++        <location filename="config_dialog.ui" line="0"/>
++        <source>読み全体が設定文字数未満の場合、採用・却下は記録しますが、候補順位の補正・保存済み補正の再利用・自動ブロックを行いません。明示的な手動ブロックは有効です。</source>
++        <translation>When the entire reading is shorter than the configured number of characters, accepts and rejects are still recorded, but candidate ranking adjustments, reuse of saved corrections, and auto-blocking are not performed. Explicit manual blocks remain effective.</translation>
++    </message>
++    <message>
++        <location filename="config_dialog.ui" line="0"/>
++        <source>フィードバックを適用する最小読み文字数</source>
++        <translation>Minimum reading length for applying feedback</translation>
++    </message>
++    <message>
++        <location filename="config_dialog.ui" line="0"/>
++        <location filename="config_dialog.cc" line="0"/>
++        <source> 文字以上</source>
++        <translation> chars or more</translation>
++    </message>
++    <message>
++        <location filename="config_dialog.ui" line="0"/>
++        <source>フィードバック学習データ</source>
++        <translation>Feedback learning data</translation>
++    </message>
++    <message>
++        <location filename="config_dialog.ui" line="0"/>
++        <source>Zenz 補正の採用・却下・手動ブロックの履歴を確認、検索、インポート、エクスポート、削除します。Mozc の通常変換履歴に追加学習した内容は管理対象外です。</source>
++        <translation>Review, search, import, export, and delete the history of accepted, rejected, and manually blocked Zenz corrections. Content also learned into the normal Mozc conversion history is not managed here.</translation>
++    </message>
++    <message>
++        <location filename="config_dialog.cc" line="0"/>
++        <source>未確定文字の色を選択</source>
++        <translation>Select preedit text color</translation>
++    </message>
+ </context>
+ <context>
+     <name>GenericTableEditorDialog</name>
+@@ -853,6 +1051,11 @@
+         <source>Alphabets</source>
+         <translation></translation>
+     </message>
++    <message>
++        <location filename="roman_table_editor.cc" line="0"/>
++        <source>まだ入力途中でも、この行の出力を先に表示します。続きの入力で別の規則に一致した場合は表示が更新されます。</source>
++        <translation>Shows this row&apos;s output early, even while input is still in progress. The display is updated if further input matches a different rule.</translation>
++    </message>
+ </context>
+ <context>
+     <name>mozc::gui::CharacterFormEditor</name>
+@@ -1787,5 +1990,15 @@ These assignments can match the same physical key input. Choose non-overlapping
+         <source>Do you want to overwrite the current roman table?</source>
+         <translation></translation>
+     </message>
++    <message>
++        <location filename="roman_table_editor.cc" line="0"/>
++        <source>途中一致でも表示</source>
++        <translation>Show on partial match</translation>
++    </message>
++    <message>
++        <location filename="roman_table_editor.cc" line="0"/>
++        <source>長い規則の途中一致でも、この行の出力を未変換表示に出します。続きの入力で長い規則に一致した場合は表示が更新されます。</source>
++        <translation>Shows this row&apos;s output in the unconverted text even when it is a partial match of a longer rule. The display is updated if further input matches the longer rule.</translation>
++    </message>
+ </context>
+ </TS>
+diff --git a/src/gui/config_dialog/config_dialog_ja.qtts b/src/gui/config_dialog/config_dialog_ja.qtts
+index acc89e3..8c4f054 100644
+--- a/src/gui/config_dialog/config_dialog_ja.qtts
++++ b/src/gui/config_dialog/config_dialog_ja.qtts
+@@ -770,6 +770,204 @@
+         <source>管理...</source>
+         <translation>管理...</translation>
+     </message>
++    <message>
++        <location filename="config_dialog.ui" line="0"/>
++        <source>Zenz 学習（Mozc変換履歴）</source>
++        <translation>Zenz 学習（Mozc変換履歴）</translation>
++    </message>
++    <message>
++        <location filename="config_dialog.ui" line="0"/>
++        <source>入力中の未確定文字列を、文字が入力されるたびに自動で変換します。</source>
++        <translation>入力中の未確定文字列を、文字が入力されるたびに自動で変換します。</translation>
++    </message>
++    <message>
++        <location filename="config_dialog.ui" line="0"/>
++        <source>ライブ変換を有効にする</source>
++        <translation>ライブ変換を有効にする</translation>
++    </message>
++    <message>
++        <location filename="config_dialog.ui" line="0"/>
++        <source>文字入力後、ライブ変換を開始するまでの待ち時間です。0 ms にすると即時変換します。</source>
++        <translation>文字入力後、ライブ変換を開始するまでの待ち時間です。0 ms にすると即時変換します。</translation>
++    </message>
++    <message>
++        <location filename="config_dialog.ui" line="0"/>
++        <source>ライブ変換の遅延</source>
++        <translation>ライブ変換の遅延</translation>
++    </message>
++    <message>
++        <location filename="config_dialog.ui" line="0"/>
++        <location filename="config_dialog.cc" line="0"/>
++        <source>即時</source>
++        <translation>即時</translation>
++    </message>
++    <message>
++        <location filename="config_dialog.ui" line="0"/>
++        <location filename="config_dialog.cc" line="0"/>
++        <source> 文字</source>
++        <translation> 文字</translation>
++    </message>
++    <message>
++        <location filename="config_dialog.ui" line="0"/>
++        <source>句読点・記号の単打確定を有効にする</source>
++        <translation>句読点・記号の単打確定を有効にする</translation>
++    </message>
++    <message>
++        <location filename="config_dialog.ui" line="0"/>
++        <source>（</source>
++        <translation>（</translation>
++    </message>
++    <message>
++        <location filename="config_dialog.ui" line="0"/>
++        <source>）</source>
++        <translation>）</translation>
++    </message>
++    <message>
++        <location filename="config_dialog.ui" line="0"/>
++        <source>「</source>
++        <translation>「</translation>
++    </message>
++    <message>
++        <location filename="config_dialog.ui" line="0"/>
++        <source>」</source>
++        <translation>」</translation>
++    </message>
++    <message>
++        <location filename="config_dialog.ui" line="0"/>
++        <source>・</source>
++        <translation>・</translation>
++    </message>
++    <message>
++        <location filename="config_dialog.ui" line="0"/>
++        <source>ライブ変換結果に対して、ローカルの Zenz モデルで文脈補正を行います。</source>
++        <translation>ライブ変換結果に対して、ローカルの Zenz モデルで文脈補正を行います。</translation>
++    </message>
++    <message>
++        <location filename="config_dialog.ui" line="0"/>
++        <source>Zenz ライブ補正を有効にする</source>
++        <translation>Zenz ライブ補正を有効にする</translation>
++    </message>
++    <message>
++        <location filename="config_dialog.ui" line="0"/>
++        <source>Zenz の最終候補を逆変換し、入力した読み全体との一致を検証します。読みが一致しない場合や確認できない場合は、通常の Mozc 変換結果に戻します。正しい候補や保存済みフィードバックによる補正が採用されない場合があり、処理時間が増えることがあります。初期値はオフです。</source>
++        <translation>Zenz の最終候補を逆変換し、入力した読み全体との一致を検証します。読みが一致しない場合や確認できない場合は、通常の Mozc 変換結果に戻します。正しい候補や保存済みフィードバックによる補正が採用されない場合があり、処理時間が増えることがあります。初期値はオンです。</translation>
++    </message>
++    <message>
++        <location filename="config_dialog.ui" line="0"/>
++        <source>厳密な読み保持（実験的）</source>
++        <translation>厳密な読み保持（実験的）</translation>
++    </message>
++    <message>
++        <location filename="config_dialog.ui" line="0"/>
++        <source>ライブ変換後、Zenz 補正を開始するまでの待ち時間です。</source>
++        <translation>ライブ変換後、Zenz 補正を開始するまでの待ち時間です。</translation>
++    </message>
++    <message>
++        <location filename="config_dialog.ui" line="0"/>
++        <source>Zenz 補正開始の遅延</source>
++        <translation>Zenz 補正開始の遅延</translation>
++    </message>
++    <message>
++        <location filename="config_dialog.ui" line="0"/>
++        <source>ライブ変換後、Zenz 補正を開始するまでの待ち時間です。0 ms にすると即時補正します。</source>
++        <translation>ライブ変換後、Zenz 補正を開始するまでの待ち時間です。0 ms にすると即時補正します。</translation>
++    </message>
++    <message>
++        <location filename="config_dialog.ui" line="0"/>
++        <source>Zenz 補正を開始する最小文字数です。短くすると補正機会は増えますが、誤補正も増える可能性があります。</source>
++        <translation>Zenz 補正を開始する最小文字数です。短くすると補正機会は増えますが、誤補正も増える可能性があります。</translation>
++    </message>
++    <message>
++        <location filename="config_dialog.ui" line="0"/>
++        <source>Zenz 補正開始の最小文字数</source>
++        <translation>Zenz 補正開始の最小文字数</translation>
++    </message>
++    <message>
++        <location filename="config_dialog.ui" line="0"/>
++        <source>Zenz 補正を開始する最小文字数です。</source>
++        <translation>Zenz 補正を開始する最小文字数です。</translation>
++    </message>
++    <message>
++        <location filename="config_dialog.ui" line="0"/>
++        <source>Zenz 補正を明示的に確定した場合、Mozc の通常変換履歴へ追加学習します。Zenz feedback の記録設定とは独立しています。Mozc 履歴学習が読み取り専用・無効の場合や、シークレット・保護入力では書き込みません。</source>
++        <translation>Zenz 補正を明示的に確定した場合、Mozc の通常変換履歴へ追加学習します。Zenz feedback の記録設定とは独立しています。Mozc 履歴学習が読み取り専用・無効の場合や、シークレット・保護入力では書き込みません。</translation>
++    </message>
++    <message>
++        <location filename="config_dialog.ui" line="0"/>
++        <source>確定した Zenz 補正を Mozc の変換履歴に追加学習する</source>
++        <translation>確定した Zenz 補正を Mozc の変換履歴に追加学習する</translation>
++    </message>
++    <message>
++        <location filename="config_dialog.ui" line="0"/>
++        <source>Zenz 学習（補正フィードバック）</source>
++        <translation>Zenz 学習（補正フィードバック）</translation>
++    </message>
++    <message>
++        <location filename="config_dialog.ui" line="0"/>
++        <source>Zenz 補正の採用・却下を記録し、保存済みの評価を候補順位や自動ブロックの判定に利用します。Mozc の通常変換履歴とは別に管理されます。</source>
++        <translation>Zenz 補正の採用・却下を記録し、保存済みの評価を候補順位や自動ブロックの判定に利用します。Mozc の通常変換履歴とは別に管理されます。</translation>
++    </message>
++    <message>
++        <location filename="config_dialog.ui" line="0"/>
++        <source>Zenz 補正の採用・却下をローカルの feedback データに記録します。保存済みデータを変換へ自動適用するかどうか、および Mozc 履歴へ追加学習するかどうかとは独立しています。</source>
++        <translation>Zenz 補正の採用・却下をローカルの feedback データに記録します。保存済みデータを変換へ自動適用するかどうか、および Mozc 履歴へ追加学習するかどうかとは独立しています。</translation>
++    </message>
++    <message>
++        <location filename="config_dialog.ui" line="0"/>
++        <source>Zenz 補正の採用・却下を記録する</source>
++        <translation>Zenz 補正の採用・却下を記録する</translation>
++    </message>
++    <message>
++        <location filename="config_dialog.ui" line="0"/>
++        <source>保存された採用・却下データに基づく候補順位の補正、保存済み補正の再利用、自動ブロックを有効にします。記録を停止しても既存データを利用できます。明示的な手動ブロックはこの設定がオフでも有効です。</source>
++        <translation>保存された採用・却下データに基づく候補順位の補正、保存済み補正の再利用、自動ブロックを有効にします。記録を停止しても既存データを利用できます。明示的な手動ブロックはこの設定がオフでも有効です。</translation>
++    </message>
++    <message>
++        <location filename="config_dialog.ui" line="0"/>
++        <source>記録したフィードバックを変換に自動利用する</source>
++        <translation>記録したフィードバックを変換に自動利用する</translation>
++    </message>
++    <message>
++        <location filename="config_dialog.ui" line="0"/>
++        <source>自動ブロック判定に必要な最低拒否回数です。拒否割合の条件も同時に満たした場合だけ自動ブロックします。設定変更は既存のフィードバック学習データにも動的に反映されます。</source>
++        <translation>自動ブロック判定に必要な最低拒否回数です。拒否割合の条件も同時に満たした場合だけ自動ブロックします。設定変更は既存のフィードバック学習データにも動的に反映されます。</translation>
++    </message>
++    <message>
++        <location filename="config_dialog.ui" line="0"/>
++        <source>短い読みでは Zenz feedback を自動適用しない</source>
++        <translation>短い読みでは Zenz feedback を自動適用しない</translation>
++    </message>
++    <message>
++        <location filename="config_dialog.ui" line="0"/>
++        <source>読み全体が設定文字数未満の場合、採用・却下は記録しますが、候補順位の補正・保存済み補正の再利用・自動ブロックを行いません。明示的な手動ブロックは有効です。</source>
++        <translation>読み全体が設定文字数未満の場合、採用・却下は記録しますが、候補順位の補正・保存済み補正の再利用・自動ブロックを行いません。明示的な手動ブロックは有効です。</translation>
++    </message>
++    <message>
++        <location filename="config_dialog.ui" line="0"/>
++        <source>フィードバックを適用する最小読み文字数</source>
++        <translation>フィードバックを適用する最小読み文字数</translation>
++    </message>
++    <message>
++        <location filename="config_dialog.ui" line="0"/>
++        <location filename="config_dialog.cc" line="0"/>
++        <source> 文字以上</source>
++        <translation> 文字以上</translation>
++    </message>
++    <message>
++        <location filename="config_dialog.ui" line="0"/>
++        <source>フィードバック学習データ</source>
++        <translation>フィードバック学習データ</translation>
++    </message>
++    <message>
++        <location filename="config_dialog.ui" line="0"/>
++        <source>Zenz 補正の採用・却下・手動ブロックの履歴を確認、検索、インポート、エクスポート、削除します。Mozc の通常変換履歴に追加学習した内容は管理対象外です。</source>
++        <translation>Zenz 補正の採用・却下・手動ブロックの履歴を確認、検索、インポート、エクスポート、削除します。Mozc の通常変換履歴に追加学習した内容は管理対象外です。</translation>
++    </message>
++    <message>
++        <location filename="config_dialog.cc" line="0"/>
++        <source>未確定文字の色を選択</source>
++        <translation>未確定文字の色を選択</translation>
++    </message>
+ </context>
+ <context>
+     <name>GenericTableEditorDialog</name>
+@@ -853,6 +1051,11 @@
+         <source>Alphabets</source>
+         <translation>アルファベット</translation>
+     </message>
++    <message>
++        <location filename="roman_table_editor.cc" line="0"/>
++        <source>まだ入力途中でも、この行の出力を先に表示します。続きの入力で別の規則に一致した場合は表示が更新されます。</source>
++        <translation>まだ入力途中でも、この行の出力を先に表示します。続きの入力で別の規則に一致した場合は表示が更新されます。</translation>
++    </message>
+ </context>
+ <context>
+     <name>mozc::gui::CharacterFormEditor</name>
+@@ -1594,6 +1797,21 @@ The current Windows default IME override will be saved so it can be restored lat
+         <source>Zenz correction maximum wait must be at least 50 ms.</source>
+         <translation>Zenz 補正開始後の最大待機時間は 50 ms 以上にしてください。</translation>
+     </message>
++    <message>
++        <location filename="config_dialog.cc" line="0"/>
++        <source>%1 Preferences</source>
++        <translation>%1 環境設定</translation>
++    </message>
++    <message>
++        <location filename="config_dialog.cc" line="0"/>
++        <source>%1 Converter is not running. Settings were not saved.</source>
++        <translation>%1 コンバーターが起動していません。設定は保存されませんでした。</translation>
++    </message>
++    <message>
++        <location filename="config_dialog.cc" line="0"/>
++        <source>%1 Converter is not running. Operation was not executed.</source>
++        <translation>%1 コンバーターが起動していません。操作は実行されませんでした。</translation>
++    </message>
+ </context>
+ <context>
+     <name>mozc::gui::GenericTableEditorDialog</name>
+@@ -1831,5 +2049,20 @@ These assignments can match the same physical key input. Choose non-overlapping
+         <source>Do you want to overwrite the current roman table?</source>
+         <translation>現在のローマ字テーブルを上書きしますか？</translation>
+     </message>
++    <message>
++        <location filename="roman_table_editor.cc" line="0"/>
++        <source>途中一致でも表示</source>
++        <translation>途中一致でも表示</translation>
++    </message>
++    <message>
++        <location filename="roman_table_editor.cc" line="0"/>
++        <source>Input fields contain capital characters. &quot;Shift-mode-switch&quot; function is disabled with this new mapping.</source>
++        <translation>入力フィールドに大文字のアルファベットが含まれています。新しい設定では「シフトキーによる入力切替」は無効になります。</translation>
++    </message>
++    <message>
++        <location filename="roman_table_editor.cc" line="0"/>
++        <source>長い規則の途中一致でも、この行の出力を未変換表示に出します。続きの入力で長い規則に一致した場合は表示が更新されます。</source>
++        <translation>長い規則の途中一致でも、この行の出力を未変換表示に出します。続きの入力で長い規則に一致した場合は表示が更新されます。</translation>
++    </message>
+ </context>
+ </TS>
+diff --git a/src/gui/config_dialog/config_dialog_libmain.cc b/src/gui/config_dialog/config_dialog_libmain.cc
+index 2c10070..488c11e 100644
+--- a/src/gui/config_dialog/config_dialog_libmain.cc
++++ b/src/gui/config_dialog/config_dialog_libmain.cc
+@@ -39,6 +39,7 @@
+ #include "gui/base/singleton_window_helper.h"
+ #include "gui/base/util.h"
+ #include "gui/config_dialog/config_dialog.h"
++#include "natsc_settings/ui_language.h"
+ 
+ int RunConfigDialog(int argc, char *argv[]) {
+   Q_INIT_RESOURCE(qrc_config_dialog);
+@@ -60,7 +61,8 @@ int RunConfigDialog(int argc, char *argv[]) {
+   mozc::gui::GuiUtil::InstallTranslator("keymap");
+   mozc::gui::ConfigDialog mozc_config;
+ 
+-  mozc_config.setWindowTitle(QString::fromUtf8("Natsc 設定"));
++  mozc_config.setWindowTitle(QLocale().language() == QLocale::Japanese ? QString::fromUtf8("Natsc 設定") : QStringLiteral("Natsc Settings"));
++  natsc::AddUiLanguageSelector(mozc_config);
+   mozc_config.resize(800, 700);
+   mozc_config.show();
+   mozc_config.raise();
+diff --git a/src/unix/fcitx5/BUILD.bazel b/src/unix/fcitx5/BUILD.bazel
+index e322048..6e95c1c 100644
+--- a/src/unix/fcitx5/BUILD.bazel
++++ b/src/unix/fcitx5/BUILD.bazel
+@@ -94,8 +94,10 @@ mozc_cc_library(
+     name = "i18nwrapper",
+     hdrs = [
+         "i18nwrapper.h",
++        "natsc_ui_language.h",
+     ],
+     deps = [
++        "//base:system_util",
+         "@fcitx5",
+     ],
+ )
+@@ -200,6 +202,7 @@ mozc_cc_test(
+     name = "natsc_settings_client_test",
+     srcs = ["natsc_settings_client_test.cc"],
+     deps = [
++        ":i18nwrapper",
+         ":mozc_direct_client",
+         "@fcitx5",
+         "//base:system_util",
+diff --git a/src/unix/fcitx5/i18nwrapper.h b/src/unix/fcitx5/i18nwrapper.h
+index 9680f18..56e3e3c 100644
+--- a/src/unix/fcitx5/i18nwrapper.h
++++ b/src/unix/fcitx5/i18nwrapper.h
+@@ -24,4 +24,8 @@
+ 
+ #include <fcitx-utils/i18n.h>  // IWYU pragma: export
+ 
++#include "unix/fcitx5/natsc_ui_language.h"
++#undef _
++#define _(s) ::fcitx::NatscUiText(s)
++
+ #endif
+diff --git a/src/unix/fcitx5/mozc_engine.cc b/src/unix/fcitx5/mozc_engine.cc
+index 8c9418b..02a24b0 100644
+--- a/src/unix/fcitx5/mozc_engine.cc
++++ b/src/unix/fcitx5/mozc_engine.cc
+@@ -146,17 +146,14 @@ MozcEngine::MozcEngine(Instance* instance)
+       client_(createClient()),
+       factory_([this](InputContext& ic) { return new MozcState(&ic, this); }) {
+   pool_ = std::make_unique<MozcClientPool>(GetSharedStatePolicy());
+-  for (auto command :
+-       {mozc::commands::DIRECT, mozc::commands::HIRAGANA,
+-        mozc::commands::FULL_KATAKANA, mozc::commands::FULL_ASCII,
+-        mozc::commands::HALF_ASCII, mozc::commands::HALF_KATAKANA}) {
+-    modeActions_.push_back(std::make_unique<MozcModeSubAction>(this, command));
++  for (const auto& mode : kPropCompositionModes) {
++    modeActions_.push_back(std::make_unique<MozcModeSubAction>(this, mode.mode));
+   }
+ 
+   instance_->inputContextManager().registerProperty("natscState", &factory_);
+   instance_->userInterfaceManager().registerAction("natsc-tool", &toolAction_);
+-  toolAction_.setShortText("Natsc 設定");
+-  toolAction_.setLongText("Natsc 設定");
++  toolAction_.setShortText(_("Natsc Settings"));
++  toolAction_.setLongText(_("Natsc Settings"));
+   toolAction_.setIcon("fcitx_mozc_tool");
+ 
+   int i = 0;
+@@ -183,7 +180,7 @@ MozcEngine::MozcEngine(Instance* instance)
+ 
+   instance_->userInterfaceManager().registerAction("natsc-tool-config",
+                                                    &configToolAction_);
+-  configToolAction_.setShortText(_("Configuration Tool"));
++  configToolAction_.setShortText(_("Natsc Settings"));
+   configToolAction_.setIcon("fcitx_mozc_properties");
+   configToolAction_.connect<SimpleAction::Activated>([](InputContext*) {
+     startProcess({"gtk-launch", "natsc-settings"});
+@@ -191,14 +188,12 @@ MozcEngine::MozcEngine(Instance* instance)
+ 
+   instance_->userInterfaceManager().registerAction("natsc-tool-dict",
+                                                    &dictionaryToolAction_);
+-  dictionaryToolAction_.setShortText(_("Dictionary Tool"));
++  dictionaryToolAction_.setShortText(_("User Dictionary"));
+   dictionaryToolAction_.setIcon("fcitx_mozc_dictionary");
+   dictionaryToolAction_.connect<SimpleAction::Activated>([](InputContext*) {
+     startProcess({"gtk-launch", "natsc-dictionary"});
+   });
+ 
+-  configToolAction_.setShortText("Natsc 設定");
+-  dictionaryToolAction_.setShortText("ユーザー辞書");
+   toolMenu_.addAction(&configToolAction_);
+   toolMenu_.addAction(&dictionaryToolAction_);
+ 
+@@ -234,8 +229,34 @@ void MozcEngine::setConfig(const RawConfig& config) {
+ }
+ 
+ void MozcEngine::reloadConfig() {
++  ReloadNatscUiLanguage();
++  for (size_t i = 0; i < modeActions_.size(); ++i) {
++    modeActions_[i]->setShortText(_(kPropCompositionModes[i].description));
++    modeActions_[i]->setLongText(_(kPropCompositionModes[i].description));
++  }
++  toolAction_.setShortText(_("Natsc Settings"));
++  toolAction_.setLongText(_("Natsc Settings"));
++  configToolAction_.setShortText(_("Natsc Settings"));
++  dictionaryToolAction_.setShortText(_("User Dictionary"));
+   readAsIni(config_, "conf/natsc.conf");
+   ResetClientPool();
++  instance_->inputContextManager().foreach ([this](InputContext* ic) {
++    for (const auto& modeAction : modeActions_) {
++      modeAction->update(ic);
++    }
++    toolAction_.update(ic);
++    configToolAction_.update(ic);
++    dictionaryToolAction_.update(ic);
++    return true;
++  });
++}
++
++const Configuration* MozcEngine::getConfig() const {
++  displayConfig_ = std::make_unique<MozcEngineConfig>();
++  RawConfig saved;
++  config_.save(saved);
++  displayConfig_->load(saved, true);
++  return displayConfig_.get();
+ }
+ 
+ const Configuration* MozcEngine::getSubConfig(const std::string& path) const {
+diff --git a/src/unix/fcitx5/mozc_engine.h b/src/unix/fcitx5/mozc_engine.h
+index 1212763..a1aba4d 100644
+--- a/src/unix/fcitx5/mozc_engine.h
++++ b/src/unix/fcitx5/mozc_engine.h
+@@ -73,8 +73,8 @@ FCITX_CONFIG_ENUM_NAME_WITH_I18N(CompositionMode, N_("Direct"), N_("Hiragana"),
+ 
+ FCITX_CONFIGURATION(
+     MozcEngineConfig,
+-    ExternalOption fullSettings{this, "MozcSettings", "Mozcの設定を開く", "gtk-launch natsc-settings"};
+-    ExternalOption dictTool{this, "Dictionary", "ユーザー辞書を編集", "gtk-launch natsc-dictionary"};
++    ExternalOption fullSettings{this, "MozcSettings", _("Open Natsc settings"), "gtk-launch natsc-settings"};
++    ExternalOption dictTool{this, "Dictionary", _("Edit user dictionary"), "gtk-launch natsc-dictionary"};
+ 
+     OptionWithAnnotation<CompositionMode, CompositionModeI18NAnnotation>
+         initialMode{this, "InitialMode", _("Initial Mode"),
+@@ -130,7 +130,7 @@ class MozcEngine final : public InputMethodEngineV2 {
+   std::string subModeIconImpl(const InputMethodEntry& entry,
+                               InputContext& ic) override;
+ 
+-  const Configuration* getConfig() const override { return &config_; }
++  const Configuration* getConfig() const override;
+   const Configuration* getSubConfig(const std::string& path) const override;
+   void setSubConfig(const std::string& path, const RawConfig& config) override;
+   void setConfig(const RawConfig& config) override;
+@@ -168,6 +168,7 @@ class MozcEngine final : public InputMethodEngineV2 {
+   SimpleAction separatorAction_;
+   Menu toolMenu_;
+   MozcEngineConfig config_;
++  mutable std::unique_ptr<MozcEngineConfig> displayConfig_;
+   mutable MozcFullConfig fullConfig_;
+   bool deactivating_ = false;
+ 

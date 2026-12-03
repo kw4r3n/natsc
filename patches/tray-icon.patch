@@ -1,0 +1,15 @@
+--- a/src/unix/fcitx5/mozc_engine.cc
++++ b/src/unix/fcitx5/mozc_engine.cc
+@@ -312,9 +312,9 @@
+ }
+ 
+ std::string MozcEngine::subModeIconImpl(
+-    const fcitx::InputMethodEntry& /*unused*/, fcitx::InputContext& ic) {
+-  auto* mozc_state = mozcState(&ic);
+-  return _(kPropCompositionModes[mozc_state->GetCompositionMode()].icon);
++    const fcitx::InputMethodEntry& /*unused*/, fcitx::InputContext& /*ic*/) {
++  // The tray shows this instead of the entry icon, so keep the Natsc icon in every mode.
++  return "natsc";
+ }
+ 
+ MozcState* MozcEngine::mozcState(InputContext* ic) {

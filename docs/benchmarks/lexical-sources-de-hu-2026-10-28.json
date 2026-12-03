@@ -1,0 +1,166 @@
+{
+  "corpus": "Tatoeba per-language exports; pinned CC0 and attributed detailed subsets",
+  "source": "https://tatoeba.org",
+  "training": "word unigram + bigram/trigram counts",
+  "split": "SHA256(space-joined normalized tokens) modulo 10; 0 is heldout; token-sequence duplicates removed",
+  "display": "Most frequent original NFC spelling per normalized word; lookup keys use casefold",
+  "languages": {
+    "en": {
+      "url": "https://downloads.tatoeba.org/exports/per_language/eng/eng_sentences_CC0.tsv.bz2",
+      "snapshot": "eng_sentences_CC0.tsv.bz2",
+      "license": "CC0-1.0",
+      "sha256": "a144a0c52f8be13bee7cc30eb109eb5836803f22128a8ef8376c1ca5c6c5cf8a",
+      "size_bytes": 1288635,
+      "training_sentences": 37340,
+      "heldout_sentences": 4124,
+      "words": 37173,
+      "ngrams": 612544,
+      "evaluation": {
+        "tokens": 52276,
+        "covered": 50268,
+        "top5_correct": 13327,
+        "top5_accuracy": 0.2549
+      },
+      "model_sha256": "2cdc380d57130260e677978d2042d56c8f48c5263bf5872e8534c27b881d41fc",
+      "model_size_bytes": 30294016
+    },
+    "fr": {
+      "url": "https://downloads.tatoeba.org/exports/per_language/fra/fra_sentences_CC0.tsv.bz2",
+      "snapshot": "fra_sentences_CC0.tsv.bz2",
+      "license": "CC0-1.0",
+      "sha256": "cf4509f2f3fd542222be2cf085d0d814ce3f9405263c5746bcc965d7e83dfd08",
+      "size_bytes": 313297,
+      "training_sentences": 12788,
+      "heldout_sentences": 1404,
+      "words": 17377,
+      "ngrams": 139079,
+      "evaluation": {
+        "tokens": 12766,
+        "covered": 11833,
+        "top5_correct": 4501,
+        "top5_accuracy": 0.3526
+      },
+      "model_sha256": "9656a718dc8bb1781c85b228958d021c98e7bde152b5f259ea297ad8d17c9079",
+      "model_size_bytes": 7757824
+    },
+    "de": {
+      "url": "https://downloads.tatoeba.org/exports/per_language/deu/deu_sentences_detailed.tsv.bz2",
+      "snapshot": "deu_sentences_detailed_50k.tsv.bz2",
+      "license": "CC-BY-2.0-FR",
+      "sha256": "2a331169b01e8d1a7d22aa0573f9276735a1af76e479ba268420115b37b777ac",
+      "size_bytes": 1076416,
+      "training_sentences": 44922,
+      "heldout_sentences": 4896,
+      "words": 22276,
+      "ngrams": 298687,
+      "evaluation": {
+        "tokens": 29825,
+        "covered": 28688,
+        "top5_correct": 8938,
+        "top5_accuracy": 0.2997
+      },
+      "model_sha256": "e994679ef67cf865db1ba596fbf936be2ff12696407c70623baeabd59ad4bbde",
+      "model_size_bytes": 15589376
+    },
+    "hu": {
+      "url": "https://downloads.tatoeba.org/exports/per_language/hun/hun_sentences_detailed.tsv.bz2",
+      "snapshot": "hun_sentences_detailed_50k.tsv.bz2",
+      "license": "CC-BY-2.0-FR",
+      "sha256": "efa91faeb41463957206d4d7d61211b048aa550ee8e6f68c4e903f13f7fda64e",
+      "size_bytes": 1065772,
+      "training_sentences": 44525,
+      "heldout_sentences": 4911,
+      "words": 40860,
+      "ngrams": 262109,
+      "evaluation": {
+        "tokens": 21975,
+        "covered": 19804,
+        "top5_correct": 5189,
+        "top5_accuracy": 0.2361
+      },
+      "model_sha256": "e0e6e5b695f618796e605a95aeba5332562a117a5ae09d1720a30144cc304848",
+      "model_size_bytes": 15425536
+    }
+  },
+  "spelling": {
+    "revision": "4f1df64b2e8e14751aa7c2205d170ca016071315",
+    "licenses": {
+      "fr": "MPL-2.0",
+      "de": "GPL-2.0",
+      "hu": "MPL-2.0"
+    },
+    "german_conversion": "ISO-8859-1 to UTF-8; SET and FLAG UTF-8 in affix file",
+    "files": {
+      "fr.aff": {
+        "url": "https://raw.githubusercontent.com/LibreOffice/dictionaries/4f1df64b2e8e14751aa7c2205d170ca016071315/fr_FR/dictionaries/fr.aff",
+        "sha256": "c176610cd5dc4846806a65ddd029f422d87978bf58f224aa44222662a16a2de5",
+        "size_bytes": 199870,
+        "output_sha256": "c176610cd5dc4846806a65ddd029f422d87978bf58f224aa44222662a16a2de5",
+        "output_size_bytes": 199870
+      },
+      "fr.dic": {
+        "url": "https://raw.githubusercontent.com/LibreOffice/dictionaries/4f1df64b2e8e14751aa7c2205d170ca016071315/fr_FR/dictionaries/fr.dic",
+        "sha256": "b78a868e31dd6e373b6c3217969afb898a9acde828a5e7ef97308da42218c88c",
+        "size_bytes": 1236490,
+        "output_sha256": "b78a868e31dd6e373b6c3217969afb898a9acde828a5e7ef97308da42218c88c",
+        "output_size_bytes": 1236490
+      },
+      "README_dict_fr.txt": {
+        "url": "https://raw.githubusercontent.com/LibreOffice/dictionaries/4f1df64b2e8e14751aa7c2205d170ca016071315/fr_FR/dictionaries/README_dict_fr.txt",
+        "sha256": "4a25abf740ad6ba5e8d0cfc0d2ffadc3c13c303f8fe389f323b061a389350f83",
+        "size_bytes": 2758,
+        "output_sha256": "4a25abf740ad6ba5e8d0cfc0d2ffadc3c13c303f8fe389f323b061a389350f83",
+        "output_size_bytes": 2758
+      },
+      "de.aff": {
+        "url": "https://raw.githubusercontent.com/LibreOffice/dictionaries/4f1df64b2e8e14751aa7c2205d170ca016071315/de/de_DE_frami.aff",
+        "sha256": "646bf3333ac69c23e9d794533ee5241d6f755c359e8fe10a648f87613743d594",
+        "size_bytes": 19067,
+        "output_sha256": "4bfe7980818ae32c41d403547bfac02c901e03a7f67f342f797d9a744981e3a7",
+        "output_size_bytes": 19308
+      },
+      "de.dic": {
+        "url": "https://raw.githubusercontent.com/LibreOffice/dictionaries/4f1df64b2e8e14751aa7c2205d170ca016071315/de/de_DE_frami.dic",
+        "sha256": "4ca3c958b0e5545910999bc246f668840bf8ede3df8e5e6790d05edd5a586c38",
+        "size_bytes": 4356903,
+        "output_sha256": "98ebd2e9ff49dcac16316acaa47763768b25c378e66e8f6e5843138fe1482843",
+        "output_size_bytes": 4419978
+      },
+      "README_dict_de.txt": {
+        "url": "https://raw.githubusercontent.com/LibreOffice/dictionaries/4f1df64b2e8e14751aa7c2205d170ca016071315/de/README_de_DE_frami.txt",
+        "sha256": "c141f4f79c428b7348b5012836f4ad3db4d124f288f15effc22696dc876512ae",
+        "size_bytes": 752,
+        "output_sha256": "c141f4f79c428b7348b5012836f4ad3db4d124f288f15effc22696dc876512ae",
+        "output_size_bytes": 752
+      },
+      "COPYING_dict_de_GPLv2.txt": {
+        "url": "https://raw.githubusercontent.com/LibreOffice/dictionaries/4f1df64b2e8e14751aa7c2205d170ca016071315/de/COPYING_GPLv2",
+        "sha256": "e7431ac20e815b6797369e802f9e4bb1b0082485060d8b096235f035d741bd89",
+        "size_bytes": 17992,
+        "output_sha256": "e7431ac20e815b6797369e802f9e4bb1b0082485060d8b096235f035d741bd89",
+        "output_size_bytes": 17992
+      },
+      "hu.aff": {
+        "url": "https://raw.githubusercontent.com/LibreOffice/dictionaries/4f1df64b2e8e14751aa7c2205d170ca016071315/hu_HU/hu_HU.aff",
+        "sha256": "f3a2748dd535cfde2142ab17d0f7f8e4787b03fb25a60829c69ac8d493db4802",
+        "size_bytes": 2316267,
+        "output_sha256": "f3a2748dd535cfde2142ab17d0f7f8e4787b03fb25a60829c69ac8d493db4802",
+        "output_size_bytes": 2316267
+      },
+      "hu.dic": {
+        "url": "https://raw.githubusercontent.com/LibreOffice/dictionaries/4f1df64b2e8e14751aa7c2205d170ca016071315/hu_HU/hu_HU.dic",
+        "sha256": "97293d670ad4a3b8e7eebef7e25c6e8e939b914c64b6b4672b2bf416b768f990",
+        "size_bytes": 1786144,
+        "output_sha256": "97293d670ad4a3b8e7eebef7e25c6e8e939b914c64b6b4672b2bf416b768f990",
+        "output_size_bytes": 1786144
+      },
+      "README_dict_hu.txt": {
+        "url": "https://raw.githubusercontent.com/LibreOffice/dictionaries/4f1df64b2e8e14751aa7c2205d170ca016071315/hu_HU/README_hu_HU.txt",
+        "sha256": "52b17fc3d53b6935eab747a71894507d702f7f0fde379c819c16cc803005fc84",
+        "size_bytes": 1190,
+        "output_sha256": "52b17fc3d53b6935eab747a71894507d702f7f0fde379c819c16cc803005fc84",
+        "output_size_bytes": 1190
+      }
+    }
+  }
+}

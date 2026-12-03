@@ -1,0 +1,87 @@
+{
+  "input": "haisha",
+  "context": "車が壊れたので",
+  "expected": "廃車",
+  "timing": "last key delivery to AI preedit update; engine startup excluded",
+  "backend": "running CPU scorer, 6 threads",
+  "other_load": "Other builds/model processes were running; not controlled",
+  "runs": {
+    "previous": {
+      "live_delay_ms": 228,
+      "ai_delay_ms": 200,
+      "elapsed_ms": [
+        468.642,
+        468.75,
+        468.562
+      ],
+      "median_ms": 468.64,
+      "saved_settings_verified": true,
+      "commit_and_focus_cancellation": true
+    },
+    "default": {
+      "live_delay_ms": 100,
+      "ai_delay_ms": 0,
+      "elapsed_ms": [
+        140.571,
+        140.38,
+        140.544
+      ],
+      "median_ms": 140.54,
+      "saved_settings_verified": true,
+      "commit_and_focus_cancellation": true
+    },
+    "default-paced": {
+      "live_delay_ms": 100,
+      "ai_delay_ms": 0,
+      "elapsed_ms": [
+        140.649,
+        140.555,
+        141.063
+      ],
+      "median_ms": 140.65,
+      "saved_settings_verified": true,
+      "commit_and_focus_cancellation": true
+    },
+    "explicit-saved": {
+      "live_delay_ms": 300,
+      "ai_delay_ms": 100,
+      "elapsed_ms": [
+        440.368
+      ],
+      "median_ms": 440.37,
+      "saved_settings_verified": true,
+      "commit_and_focus_cancellation": true
+    }
+  },
+  "improvement_percent": 70.0,
+  "installed_profile_verification": {
+    "addon": "/usr/lib/fcitx5/natsc.so",
+    "config": "<home>/.config/natsc/config1.db",
+    "live_delay_ms": 100,
+    "ai_delay_ms": 0,
+    "elapsed_ms": 269.967,
+    "paced_keys_ms": 50,
+    "commit_and_focus_cancellation": true,
+    "config_backup": "<source-root>/build/benchmark/config1-before-single-wait.pb",
+    "system_addon_replaced": false,
+    "kwin_config_restored_exactly": true,
+    "comparison": {
+      "previous": {
+        "elapsed_ms": [
+          468.435,
+          469.646,
+          472.22
+        ],
+        "median_ms": 469.65
+      },
+      "applied": {
+        "elapsed_ms": [
+          140.384,
+          141.861,
+          142.874
+        ],
+        "median_ms": 141.86
+      }
+    }
+  }
+}

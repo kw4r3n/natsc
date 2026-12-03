@@ -1,0 +1,39 @@
+{
+  "date": "2026-10-28",
+  "languages": [
+    "en",
+    "fr",
+    "de",
+    "hu"
+  ],
+  "model_format": 2,
+  "result": "passed",
+  "python_tests": 27,
+  "lexical_python_tests": 7,
+  "native_model_test": "passed",
+  "fcitx_integration": "passed",
+  "elapsed_ms": 2797,
+  "timing_scope": "Full functional scenarios including dictionary loading, not per-key latency",
+  "isolated_enumerate_forward_hotkey": "Control+Shift+space",
+  "verified": [
+    "prefix completion and selection in four languages",
+    "spelling corrections deutschh->deutsch, Grüse->Grüße, magyaar->magyar",
+    "selected display forms Straße, groß, tűnik, idő",
+    "Hungarian decomposed double-acute completion",
+    "four-language next-word prediction",
+    "de->hu hotkey switch flushes literal preedit once and rejects stale candidates",
+    "en->fr method switch flushes once and clears old context",
+    "sensitive field suppression, focus/reset/stale selection, missing model fallback",
+    "schema1 model rejected",
+    "SQLite integrity and model/dictionary hashes",
+    "addon only exports its factory"
+  ],
+  "log": "build/lexical/test-de-hu.log",
+  "python_log": "build/lexical/python-de-hu.log",
+  "not_checked": [
+    "general application daily use",
+    "per-key latency distribution",
+    "mixed language input and automatic detection"
+  ],
+  "system_configuration_changed": false
+}

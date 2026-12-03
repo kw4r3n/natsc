@@ -1,0 +1,46 @@
+{
+  "zenz_hf_revision": "623bc8edf5417129b8269b628223d08245e9c68e",
+  "jinen_hf_revision": "3461d0573ab447985badde3174165b967d06076c",
+  "llama_cpp_revision": "16d222fc5ead59d20039501a37251c9ed457a454",
+  "ajimee_revision": "401666cd56d1a570c2021798b64b6da4396bfd45",
+  "python": "3.14.3",
+  "unicode": "16.0.0",
+  "zenz_hf_files": {
+    "README.md": {
+      "sha256": "38549452116faa1a4ae95035128e281edd6c690b0c21dcdb18bff0d82e34d2e6",
+      "size_bytes": 3080
+    },
+    "config.json": {
+      "sha256": "53de408a3de15d99768dd3a672002e44fd31eb14dd77ac60e84cbb968efd715f",
+      "size_bytes": 761
+    },
+    "generation_config.json": {
+      "sha256": "7f1c883b529b8c416a112354cc8bf4d659ee2953ae94c8f536e8b241f15c020e",
+      "size_bytes": 132
+    },
+    "merges.txt": {
+      "sha256": "dde8cf4cc72f4d6eb7461a1c7dde6847916f0ad405395238aaf67501e2803ca7",
+      "size_bytes": 44804
+    },
+    "special_tokens_map.json": {
+      "sha256": "f17f705b191ddb9aef0b42e40869d325d79b2a1e229e0d51d72698b5d3e4fc90",
+      "size_bytes": 96
+    },
+    "tokenizer_config.json": {
+      "sha256": "bd7ac21f1da24ee416971702ffdd9c8489f0327914a067c65561f59c142f848d",
+      "size_bytes": 871
+    },
+    "vocab.json": {
+      "sha256": "67fd752abb091e649a9bb08bcb2b52b27cd6e3893ff5ee6e391e5555c0a90e0f",
+      "size_bytes": 104544
+    },
+    "model-lfs.txt": {
+      "sha256": "74743992d77726666b5a3a1a34379ee38a3d24af19f4a862dc73aa46919549d1",
+      "size_bytes": 134
+    },
+    "model.safetensors": {
+      "sha256": "0c6168ed97ceab703e77116f137f331e356924d02810cebb8e18bfac51d82397",
+      "size_bytes": 619038328
+    }
+  }
+}
