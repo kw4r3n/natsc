@@ -94,7 +94,9 @@ int main(int argc, char** argv) {
   fcitx::Instance instance(3, args);
   instance.addonManager().registerDefaultLoader(nullptr);
   bool finished = false;
-  instance.eventDispatcher().schedule([&] {
+  fcitx::EventDispatcher dispatcher;
+  dispatcher.attach(&instance.eventLoop());
+  dispatcher.schedule([&] {
     auto group = instance.inputMethodManager().currentGroup();
     group.inputMethodList().clear();
     group.inputMethodList().emplace_back("natsc");

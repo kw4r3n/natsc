@@ -160,7 +160,9 @@ int main(int argc, char** argv) {
   fcitx::Instance instance(3, args);
   instance.addonManager().registerDefaultLoader(nullptr);
   bool completed = false;
-  instance.eventDispatcher().schedule([&] {
+  fcitx::EventDispatcher dispatcher;
+  dispatcher.attach(&instance.eventLoop());
+  dispatcher.schedule([&] {
     fcitx::RawConfig hotkeys;
     hotkeys.setValueByPath("Hotkey/EnumerateForwardKeys/0", "Control+Shift+space");
     instance.globalConfig().load(hotkeys, true);

@@ -85,7 +85,9 @@ int main(int argc, char** argv) {
   std::unique_ptr<fcitx::EventSourceTime> typing, converted, unfocused, watchdog;
   const std::string keys = paper ? "kamiwokiru" : ai ? "haisha" : "kyouha";
   size_t key_index = 0;
-  instance.eventDispatcher().schedule([&] {
+  fcitx::EventDispatcher dispatcher;
+  dispatcher.attach(&instance.eventLoop());
+  dispatcher.schedule([&] {
     auto group = instance.inputMethodManager().currentGroup();
     group.inputMethodList().clear();
     group.inputMethodList().emplace_back("keyboard-us");
