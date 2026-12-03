@@ -1,4 +1,4 @@
-BAZELISK ?= bazelisk
+BAZELISK ?=
 CMAKE ?= cmake
 MOZC = $(CURDIR)/build/mozkey/src
 FLAGS = -c opt --//unix/fcitx5:use_server=False --dynamic_mode=off --copt=-fvisibility=hidden --linkopt=-Wl,--exclude-libs,ALL
@@ -18,21 +18,21 @@ prepare:
 	python3 scripts/prepare.py
 
 build: prepare
-	cd $(MOZC) && $(BAZELISK) build //unix/fcitx5:natsc.so //zenz_scorer:natsc_scorer //natsc_dictionary:natsc_dictionary //natsc_settings:natsc_settings $(FLAGS)
+	cd $(MOZC) && bin="$$(BAZELISK="$(BAZELISK)" python3 $(CURDIR)/scripts/ensure_bazelisk.py)" && "$$bin" build //unix/fcitx5:natsc.so //zenz_scorer:natsc_scorer //natsc_dictionary:natsc_dictionary //natsc_settings:natsc_settings $(FLAGS)
 
 settings: prepare
-	cd $(MOZC) && $(BAZELISK) build //natsc_settings:natsc_settings $(FLAGS)
+	cd $(MOZC) && bin="$$(BAZELISK="$(BAZELISK)" python3 $(CURDIR)/scripts/ensure_bazelisk.py)" && "$$bin" build //natsc_settings:natsc_settings $(FLAGS)
 
 dictionary: prepare
-	cd $(MOZC) && $(BAZELISK) build //natsc_dictionary:natsc_dictionary $(FLAGS)
+	cd $(MOZC) && bin="$$(BAZELISK="$(BAZELISK)" python3 $(CURDIR)/scripts/ensure_bazelisk.py)" && "$$bin" build //natsc_dictionary:natsc_dictionary $(FLAGS)
 
 test-dictionary: dictionary
 	python3 -m unittest discover -s tests -p 'test_dictionary_cli.py' -v
 
 test-full-settings: smoke
-	cd $(MOZC) && $(BAZELISK) build //natsc_settings:settings_gui_test $(FLAGS)
+	cd $(MOZC) && bin="$$(BAZELISK="$(BAZELISK)" python3 $(CURDIR)/scripts/ensure_bazelisk.py)" && "$$bin" build //natsc_settings:settings_gui_test $(FLAGS)
 	python3 tests/verify_full_settings.py
-	cd $(MOZC) && $(BAZELISK) test //config:config_handler_test //unix/fcitx5:natsc_settings_client_test $(FLAGS) --test_output=errors
+	cd $(MOZC) && bin="$$(BAZELISK="$(BAZELISK)" python3 $(CURDIR)/scripts/ensure_bazelisk.py)" && "$$bin" test //config:config_handler_test //unix/fcitx5:natsc_settings_client_test $(FLAGS) --test_output=errors
 
 test-gui: test-full-settings
 	python3 -m unittest discover -s tests -p 'test_dictionary_gui.py' -v
@@ -72,7 +72,7 @@ test-lexical: lexical
 
 test: prepare dictionary
 	QT_QPA_PLATFORM=offscreen python3 -m unittest discover -s tests -p 'test_*.py' -v
-	cd $(MOZC) && $(BAZELISK) test //natsc_mixed:mixed_test //session:zenz_client_factory_test //session:zenz_unix_socket_client_test //session:zenz_adoption_policy_test //session:session_test //dictionary/system:system_dictionary_test //zenz:zenz_unix_socket_path_test //zenz_scorer:posix_server_test //zenz_scorer:llama_http_client_test //zenz_scorer:llama_backend_integration_test //zenz_scorer:jinen_prompt_test $(FLAGS) --test_output=errors
+	cd $(MOZC) && bin="$$(BAZELISK="$(BAZELISK)" python3 $(CURDIR)/scripts/ensure_bazelisk.py)" && "$$bin" test //natsc_mixed:mixed_test //session:zenz_client_factory_test //session:zenz_unix_socket_client_test //session:zenz_adoption_policy_test //session:session_test //dictionary/system:system_dictionary_test //zenz:zenz_unix_socket_path_test //zenz_scorer:posix_server_test //zenz_scorer:llama_http_client_test //zenz_scorer:llama_backend_integration_test //zenz_scorer:jinen_prompt_test $(FLAGS) --test_output=errors
 
 smoke: build
 	mkdir -p build/smoke/addon build/smoke/share/fcitx5/addon build/smoke/share/fcitx5/inputmethod

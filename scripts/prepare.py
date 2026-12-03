@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Assemble pinned Mozkey and Fcitx sources without modifying installed IMEs."""
 
+import argparse
+from datetime import datetime, timezone
 import hashlib
 import json
 import os
@@ -22,18 +24,40 @@ def run(*args, cwd=None):
         raise
 
 
-def find_lrelease():
+def find_lrelease(which_fn=None):
+    which = shutil.which if which_fn is None else which_fn
     configured = os.environ.get("LRELEASE")
     if configured:
-        resolved = shutil.which(configured)
+        resolved = which(configured)
         if not resolved:
             raise RuntimeError(f"Configured LRELEASE executable not found: {configured}")
         return resolved
     for candidate in ("lrelease6", "lrelease-qt6", "lrelease"):
-        resolved = shutil.which(candidate)
+        resolved = which(candidate)
         if resolved:
             return resolved
-    raise RuntimeError("Missing Qt Linguist lrelease tool (tried LRELEASE, lrelease6, lrelease-qt6, lrelease)")
+    pkg_config = which("pkg-config")
+    if pkg_config:
+        for variable in ("bindir", "libexecdir"):
+            res = subprocess.run(
+                [pkg_config, f"--variable={variable}", "Qt6Core"],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            directory = res.stdout.strip() if res.returncode == 0 else ""
+            if directory:
+                for name in ("lrelease", "lrelease6", "lrelease-qt6"):
+                    resolved = which(str(Path(directory) / name))
+                    if resolved:
+                        return resolved
+    for directory in ("/usr/lib/qt6/bin", "/usr/lib64/qt6/bin", "/usr/libexec/qt6"):
+        resolved = which(f"{directory}/lrelease")
+        if resolved:
+            return resolved
+    raise RuntimeError(
+        "Missing Qt Linguist lrelease tool (tried LRELEASE, PATH, Qt6Core pkg-config bindir, /usr/lib/qt6/bin/lrelease)"
+    )
 
 
 def check_source(path, commit):
@@ -43,17 +67,49 @@ def check_source(path, commit):
         raise RuntimeError(f"Preserving modified source tree: {path}")
 
 
-def prepare():
+def compute_fingerprint(root=None):
+    base = ROOT if root is None else root
+    inputs = [
+        base / "upstream.json",
+        base / "scripts/prepare.py",
+        *sorted((base / "patches").glob("*.patch")),
+        *sorted((base / "runtime").glob("*.patch")),
+        *sorted(p for p in (base / "overlay").rglob("*") if p.is_file()),
+    ]
+    return hashlib.sha256(
+        b"".join(p.relative_to(base).as_posix().encode() + b"\0" + p.read_bytes() + b"\0" for p in inputs)
+    ).hexdigest()
+
+
+def is_stale(root=None):
+    base = ROOT if root is None else root
+    stamp = base / "build/prepared.sha256"
+    return stamp.exists() and stamp.read_text().strip() != compute_fingerprint(base)
+
+
+def prepare(refresh=False):
+    refresh = refresh or os.environ.get("NATSC_REFRESH_BUILD") == "1"
     lock = json.loads((ROOT / "upstream.json").read_text())
-    inputs = [ROOT / "upstream.json", ROOT / "scripts/prepare.py", *sorted((ROOT / "patches").glob("*.patch")), *sorted((ROOT / "runtime").glob("*.patch")), *sorted(p for p in (ROOT / "overlay").rglob("*") if p.is_file())]
-    fingerprint = hashlib.sha256(b"".join(p.relative_to(ROOT).as_posix().encode() + b"\0" + p.read_bytes() + b"\0" for p in inputs)).hexdigest()
+    fingerprint = compute_fingerprint(ROOT)
     build = ROOT / "build"
     stamp = build / "prepared.sha256"
     if stamp.exists():
         if stamp.read_text().strip() != fingerprint:
-            raise RuntimeError("Preparation inputs changed; move build/ aside and prepare again.")
-        print(build / "mozkey/src")
-        return
+            if not refresh:
+                raise RuntimeError(
+                    "Preparation inputs changed; move build/ aside and prepare again (or run with --refresh)."
+                )
+            archive = build / f".natsc-previous-{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S%fZ')}"
+            archive.mkdir(mode=0o700)
+            for name in lock:
+                existing = build / name
+                if existing.exists():
+                    existing.rename(archive / name)
+            stamp.unlink(missing_ok=True)
+            print(f"Archived previous prepared sources: {archive}")
+        else:
+            print(build / "mozkey/src")
+            return
     build.mkdir(exist_ok=True)
     staging = Path(tempfile.mkdtemp(prefix=".natsc-prepare-", dir=build))
     try:
@@ -124,4 +180,11 @@ def prepare():
 
 
 if __name__ == "__main__":
-    prepare()
+    parser = argparse.ArgumentParser(description="Assemble pinned Mozkey and Fcitx sources.")
+    parser.add_argument(
+        "--refresh",
+        action="store_true",
+        help="Archive stale prepared sources in build/ and re-prepare",
+    )
+    args = parser.parse_args()
+    prepare(refresh=args.refresh)

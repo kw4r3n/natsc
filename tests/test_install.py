@@ -95,6 +95,7 @@ class UnifiedInstallTests(unittest.TestCase):
             with_icons=True,
             enable_services=False,
             skip_build=True,
+            interactive=False,
         )
         self.assertFalse(result["dry_run"])
 
@@ -277,6 +278,163 @@ class UnifiedInstallTests(unittest.TestCase):
         self.assertEqual(u.command, "uninstall")
         self.assertTrue(u.with_classicui)
         self.assertTrue(u.dry_run)
+
+        flags = parser.parse_args(["-y", "--no-install-deps", "--no-fcitx-setup", "--refresh-build"])
+        self.assertTrue(flags.auto_yes)
+        self.assertTrue(flags.no_install_deps)
+        self.assertTrue(flags.no_fcitx_setup)
+        self.assertTrue(flags.refresh_build)
+
+    def test_rejects_root_execution(self):
+        with patch.object(unified_installer.os, "geteuid", return_value=0):
+            with self.assertRaisesRegex(RuntimeError, "sudo"):
+                unified_installer.install_all(
+                    self.data, self.config, self.state, skip_build=True, enable_services=False
+                )
+            self.assertEqual(unified_installer.main(["--dry-run"]), 1)
+
+    def test_auto_installs_missing_deps_when_confirmed_and_passes_bazelisk_and_refresh(self):
+        missing_report = {
+            "ok": False,
+            "distro": "debian",
+            "groups": {"core": []},
+            "missing_required": [{"name": "cmake"}],
+            "missing_optional": [],
+            "missing_groups": ["core"],
+            "install_command": ["sudo", "apt", "install", "cmake"],
+            "hints": {"debian": ["sudo apt install cmake"]},
+        }
+        ok_report = {
+            "ok": True,
+            "distro": "debian",
+            "groups": {"core": []},
+            "missing_required": [],
+            "missing_optional": [],
+            "missing_groups": [],
+            "install_command": None,
+            "hints": {},
+        }
+        run_calls = []
+
+        def fake_run(cmd, **kwargs):
+            run_calls.append((cmd, kwargs.get("env")))
+            return unified_installer.subprocess.CompletedProcess(cmd, 0)
+
+        with (
+            patch.object(unified_installer.doctor, "check_all", side_effect=[missing_report, ok_report]),
+            patch.object(unified_installer.doctor, "format_report", return_value="missing cmake"),
+            patch.object(unified_installer.ensure_bazelisk, "ensure_bazelisk", return_value="/tmp/bazelisk"),
+            patch.object(unified_installer.prepare, "is_stale", return_value=True),
+            patch("builtins.input", side_effect=["y", "y"]),
+            patch.object(unified_installer.subprocess, "run", side_effect=fake_run),
+        ):
+            unified_installer.install_all(
+                self.data,
+                self.config,
+                self.state,
+                with_candidate_ui=False,
+                with_icons=False,
+                enable_services=False,
+                fcitx_setup=False,
+                interactive=True,
+            )
+
+        self.assertEqual(run_calls[0][0], ["sudo", "apt", "update"])
+        self.assertEqual(run_calls[1][0], ["sudo", "apt", "install", "cmake"])
+        self.assertEqual(run_calls[2][0], ["make", "build", "runtime", "model"])
+        self.assertEqual(run_calls[2][1]["BAZELISK"], "/tmp/bazelisk")
+        self.assertEqual(run_calls[2][1]["NATSC_REFRESH_BUILD"], "1")
+
+    def test_declining_missing_deps_raises(self):
+        missing_report = {
+            "ok": False,
+            "distro": "debian",
+            "groups": {"core": []},
+            "missing_required": [{"name": "cmake"}],
+            "missing_optional": [],
+            "missing_groups": ["core"],
+            "install_command": ["sudo", "apt", "install", "cmake"],
+            "hints": {"debian": ["sudo apt install cmake"]},
+        }
+        with (
+            patch.object(unified_installer.doctor, "check_all", return_value=missing_report),
+            patch.object(unified_installer.doctor, "format_report", return_value="missing cmake"),
+            patch("builtins.input", return_value="n"),
+            patch.object(unified_installer.subprocess, "run") as run_mock,
+        ):
+            with self.assertRaisesRegex(RuntimeError, "Missing required dependencies"):
+                unified_installer.install_all(
+                    self.data,
+                    self.config,
+                    self.state,
+                    enable_services=False,
+                    fcitx_setup=False,
+                    interactive=True,
+                )
+        run_mock.assert_not_called()
+
+    def test_auto_yes_adds_noninteractive_distro_flags_without_prompt(self):
+        with (
+            patch.object(unified_installer.subprocess, "run") as run_mock,
+            patch("builtins.input", side_effect=AssertionError("input() should not be called")),
+        ):
+            unified_installer._install_distro_packages(
+                "debian", ["sudo", "apt", "install", "cmake"], auto_yes=True
+            )
+            self.assertEqual(run_mock.call_args_list[0].args[0], ["sudo", "apt", "update"])
+            self.assertEqual(run_mock.call_args_list[1].args[0], ["sudo", "apt", "install", "-y", "cmake"])
+            self.assertEqual(run_mock.call_args_list[1].kwargs["env"]["DEBIAN_FRONTEND"], "noninteractive")
+
+            run_mock.reset_mock()
+            unified_installer._install_distro_packages(
+                "arch", ["sudo", "pacman", "-S", "--needed", "cmake"], auto_yes=True
+            )
+            self.assertEqual(
+                run_mock.call_args_list[0].args[0],
+                ["sudo", "pacman", "-S", "--needed", "--noconfirm", "cmake"],
+            )
+
+            run_mock.reset_mock()
+            unified_installer._install_distro_packages(
+                "fedora", ["sudo", "dnf", "install", "cmake"], auto_yes=True
+            )
+            self.assertEqual(
+                run_mock.call_args_list[0].args[0],
+                ["sudo", "dnf", "install", "-y", "cmake"],
+            )
+
+    def test_offer_fcitx_setup_restarts_and_opens_settings_when_confirmed(self):
+        def which_fcitx(name):
+            if name in ("fcitx5", "fcitx5-configtool"):
+                return f"/usr/bin/{name}"
+            return None
+
+        with (
+            patch.dict("os.environ", {"WAYLAND_DISPLAY": "wayland-0"}, clear=False),
+            patch.object(unified_installer.shutil, "which", side_effect=which_fcitx),
+            patch.object(unified_installer.time, "sleep"),
+            patch("builtins.input", return_value="y"),
+            patch.object(unified_installer.subprocess, "run") as run_mock,
+            patch.object(unified_installer.subprocess, "Popen") as popen_mock,
+        ):
+            handled = unified_installer._offer_fcitx_setup(with_latin=True, interactive=True)
+        self.assertTrue(handled)
+        run_mock.assert_called_once()
+        self.assertEqual(run_mock.call_args.args[0], ["fcitx5", "-r", "-d"])
+        popen_mock.assert_called_once()
+        self.assertEqual(popen_mock.call_args.args[0], ["fcitx5-configtool"])
+
+        with (
+            patch.dict("os.environ", {"WAYLAND_DISPLAY": "wayland-0"}, clear=False),
+            patch.object(unified_installer.shutil, "which", side_effect=which_fcitx),
+            patch("builtins.input", return_value="n"),
+            patch.object(unified_installer.subprocess, "run") as run_mock,
+            patch.object(unified_installer.subprocess, "Popen") as popen_mock,
+        ):
+            handled_no = unified_installer._offer_fcitx_setup(with_latin=False, interactive=True)
+        self.assertFalse(handled_no)
+        run_mock.assert_not_called()
+        popen_mock.assert_not_called()
 
 
 if __name__ == "__main__":

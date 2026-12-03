@@ -13,21 +13,21 @@ Linux の Fcitx 5 上で動作する、Mozc ベースのローカル AI ライ�
 
 ## クイックスタート
 
-依存チェックとビルド・ユーザー領域への一括導入コマンドを用意しています（詳細な依存関係や手動配置は[ビルドとインストール](docs/setup.md)を参照してください）。
+ユーザー領域へ一括で導入するインストーラーを用意しています（`sudo ./install.sh` ではなく、必ず通常ユーザーで実行してください。詳細な依存関係や手動配置は[ビルドとインストール](docs/setup.md)を参照してください）。
 
 ```sh
-# 1. 不足している依存関係がないか確認
-make doctor
-
-# 2. ビルド・既定モデル取得・ユーザー領域配置・Fcitx 定義・アイコン・Qt Quick 候補パネル・サービス有効化を一括実行
-make install
+./install.sh
 ```
 
-導入後、入力中の文字があれば確定してから **Fcitx 5 を再起動**し、Fcitx 設定から入力方式に **Natsc** を追加してください（既定 IME の自動切り替えや既存の Mozc データの変更は行いません）。
+または `make install` を実行します。依存パッケージのチェック（不足時はディストリ別の導入コマンド提示および対話での自動インストール）、Bazelisk・既定モデルの検証付き取得、ビルド、ユーザー領域配置、Fcitx 定義・アイコン・Qt Quick 候補パネル・サービス有効化までを一括で行います（`lrelease` が `/usr/lib/qt6/bin/lrelease` 等にある場合も自動検出します）。
 
-- **外国語補完（Natsc Latin）や Classic UI テーマも同時に入れる場合**: `python3 scripts/install.py --with-latin --with-themes`（または `make doctor` の代わりに `python3 scripts/doctor.py --latin`）を実行します。
+導入完了時に対話確認で「y」を選ぶと **Fcitx 5 の再起動と設定画面の起動**まで進めます（既定 IME の自動切り替えや既存の Mozc データの変更は行いません）。
+
+- **事前に不足パッケージだけ確認する場合**: `make doctor`（外国語補完も含める場合は `python3 scripts/doctor.py --latin`）を実行します。
+- **外国語補完（Natsc Latin）や Classic UI テーマも同時に入れる場合**: `./install.sh --with-latin --with-themes` を実行します。
+- **処理内容だけ先に確認する場合**: `./install.sh --dry-run` を実行します。
 - **サービスを使わずにローカル推論だけ試す場合**: `make build runtime model` の後、`python3 scripts/run_local.py` で起動できます（推論未起動でも Mozc のライブ変換は動作します）。
-- **削除する場合**: `make uninstall` で配置ファイルとサービスを削除できます（設定・辞書・学習データは保護されます）。
+- **削除する場合**: `make uninstall`（または `./install.sh uninstall`）で配置ファイルとサービスを削除できます（設定・辞書・学習データは保護されます）。
 
 ## ドキュメント
 

@@ -2,25 +2,36 @@
 
 ## かんたん導入（推奨）
 
-ユーザー領域（`~/.local/share`・`~/.config`・`~/.local/state`）へ一括でビルド・配置する場合は、`make doctor` と `make install` を使います。既存ファイルを上書きする場合は `~/.local/state/natsc/backups/` へバックアップと SHA-256 マニフェストを残し、シンボリックリンクは上書きしません。
+ユーザー領域（`~/.local/share`・`~/.config`・`~/.local/state`）へ一括でビルド・配置する場合は、`./install.sh`（または `make install`）を使います。既存ファイルを上書きする場合は `~/.local/state/natsc/backups/` へバックアップと SHA-256 マニフェストを残し、シンボリックリンクは上書きしません。
 
 ```sh
-# 1. 依存関係の確認（不足時はディストリ別の導入コマンド例を表示）
-make doctor
-
-# 2. ビルド・モデル取得・配置・Fcitx 定義・アイコン・Qt Quick 候補パネル・サービス有効化を一括実行
-make install
+./install.sh
 ```
 
-導入後は、入力中の文字を確定してから **Fcitx 5 を再起動**し、Fcitx 設定から入力方式に **Natsc** を追加してください（既定 IME の自動切り替えや Fcitx の強制再起動は行いません）。
+> [!NOTE]
+> `sudo ./install.sh` や `sudo make install` は実行しないでください。通常ユーザーで実行すると、OS パッケージ導入が必要な場合のみ確認のうえ `sudo` を呼び出し、それ以外はすべてユーザー領域へ配置します。
 
-主なオプション（`scripts/install.py`）:
+実行すると次を自動で行います。
 
-- `python3 scripts/install.py --with-latin --with-themes`: Natsc Latin（4 言語補完）および Classic UI 用 `Natsc Light` / `Natsc Dark` テーマも合わせて導入します（依存確認は `python3 scripts/doctor.py --latin`）。
-- `python3 scripts/install.py --dry-run`: ファイル変更やコマンド実行を行わず、処理内容だけを確認します。
-- `python3 scripts/install.py --skip-build`: 既存の `build/` 成果物だけを使って配置を行います。
-- `python3 scripts/install.py --no-candidate-ui` / `--no-services`: Qt Quick 候補パネルや systemd ユーザーサービス有効化を省略します。
-- `make uninstall`: 配置したファイルとサービスを安全に削除します（`~/.config/natsc/` と `~/.local/state/natsc/` の個人データ・バックアップは保持されます）。
+1. 依存チェック（不足時はディストリ別の 1 行コマンドを表示し、対話時は確認のうえ自動インストール）
+2. `bazelisk`（未導入時は公式リリース `v1.31.0` を SHA-256 検証付きで `build/tools/bazelisk` へ自動取得）および `lrelease`（`PATH` に加え `Qt6Core` の `pkg-config` や `/usr/lib/qt6/bin/lrelease` も自動検出）の解決
+3. ビルド・既定モデル取得・ユーザー領域配置・Fcitx 定義・アイコン・Qt Quick 候補パネル・systemd ユーザーサービス有効化
+4. 完了時の対話確認で同意された場合のみ、Fcitx 5 の再起動と設定画面（`fcitx5-configtool` / `kcmshell6 kcm_fcitx5`）の起動
+
+対話確認を行わなかった場合は、入力中の文字を確定してから **Fcitx 5 を再起動**し、Fcitx 設定から入力方式に **Natsc** を追加してください（既定 IME の自動切り替えや既存の Mozc データの変更は行いません）。
+
+事前に不足パッケージだけ確認したい場合は `make doctor`（外国語補完も含める場合は `python3 scripts/doctor.py --latin`）を実行します。
+
+主なオプション（`./install.sh` / `scripts/install.py`）:
+
+- `./install.sh --with-latin --with-themes`: Natsc Latin（4 言語補完）および Classic UI 用 `Natsc Light` / `Natsc Dark` テーマも合わせて導入します。
+- `./install.sh --yes`（`-y`）: 不足パッケージの導入や更新時の `build/` 再準備の確認を自動承諾します。
+- `./install.sh --no-install-deps` / `--no-fcitx-setup`: 不足パッケージの自動インストール提案や、完了後の Fcitx 5 再起動・設定画面起動の確認を省略します。
+- `./install.sh --refresh-build`: パッチや `overlay/` 更新で `build/` の準備済みソースが古くなっている場合、既存ソースを `build/.natsc-previous-*` へ退避してから再準備します。
+- `./install.sh --dry-run`: ファイル変更やコマンド実行を行わず、処理内容だけを確認します。
+- `./install.sh --skip-build`: 既存の `build/` 成果物だけを使って配置を行います。
+- `./install.sh --no-candidate-ui` / `--no-services`: Qt Quick 候補パネルや systemd ユーザーサービス有効化を省略します。
+- `make uninstall`（または `./install.sh uninstall`）: 配置したファイルとサービスを安全に削除します（`~/.config/natsc/` と `~/.local/state/natsc/` の個人データ・バックアップは保持されます）。
 
 個別のビルド・試用・システム領域への配置を行う場合は、以降の手順を参照してください。
 
@@ -30,8 +41,8 @@ make install
 
 - Git、Python 3.11 以降、C++20 コンパイラー、Make、pkg-config
 - Fcitx 5、utf8proc、SQLite 3 の開発用ヘッダー（`sqlite3.h` / `libsqlite3` は日英自動混在入力の英語語彙参照に使用）
-- Qt 6（Core / Gui / Widgets / DBus）および Qt Linguist（`lrelease6` / `lrelease-qt6`）
-- Bazelisk、CMake、Ninja
+- Qt 6（Core / Gui / Widgets / DBus）および Qt Linguist（`lrelease6` / `lrelease-qt6` / `/usr/lib/qt6/bin/lrelease` 等を自動検出）
+- CMake、Ninja（Bazelisk は未導入でも x86_64 / arm64 Linux ではビルド時に `build/tools/bazelisk` へ SHA-256 検証付きで自動取得します）
 
 ### 任意コンポーネントの追加依存
 

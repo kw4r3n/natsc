@@ -11,14 +11,17 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
 import doctor
+import ensure_bazelisk
 import install_candidate_ui
 import install_runtime
+import prepare
 
 ROOT = SCRIPT_DIR.parent
 ICON_NAMES = ("natsc", "natsc-latin")
@@ -222,6 +225,90 @@ def _manage_services(units, action):
     return True
 
 
+def _check_not_root():
+    if hasattr(os, "geteuid") and os.geteuid() == 0:
+        raise RuntimeError(
+            "sudo（root 権限）で実行しないでください。Natsc はユーザー領域へ導入します。"
+            "必要なシステムパッケージ導入時のみ自動で sudo を呼び出します。通常ユーザーで再実行してください。"
+        )
+
+
+def _is_interactive():
+    return bool(sys.stdin.isatty() and sys.stdout.isatty())
+
+
+def _confirm(prompt, default=False):
+    try:
+        answer = input(prompt).strip().lower()
+    except EOFError:
+        return default
+    if not answer:
+        return default
+    return answer in ("y", "yes")
+
+
+def _install_distro_packages(distro, install_cmd, auto_yes=False):
+    cmd = list(install_cmd)
+    env = os.environ.copy()
+    if distro == "debian" and cmd[:3] == ["sudo", "apt", "install"]:
+        env["DEBIAN_FRONTEND"] = "noninteractive"
+        subprocess.run(["sudo", "apt", "update"], env=env, check=True)
+        if auto_yes and "-y" not in cmd:
+            cmd = [*cmd[:3], "-y", *cmd[3:]]
+    elif distro == "arch" and auto_yes and "--noconfirm" not in cmd:
+        cmd = [*cmd[:4], "--noconfirm", *cmd[4:]]
+    elif distro == "fedora" and auto_yes and "-y" not in cmd:
+        cmd = [*cmd[:3], "-y", *cmd[3:]]
+    subprocess.run(cmd, env=env, check=True)
+
+
+def _find_fcitx_config_cmd():
+    if shutil.which("fcitx5-configtool"):
+        return ["fcitx5-configtool"]
+    if shutil.which("kcmshell6"):
+        return ["kcmshell6", "kcm_fcitx5"]
+    return None
+
+
+def _offer_fcitx_setup(with_latin=False, interactive=False):
+    if not interactive or not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
+        return False
+    if not shutil.which("fcitx5"):
+        return False
+    if not _confirm(
+        "\n今すぐ Fcitx 5 を再起動して設定画面を開きますか？（未確定の文字がある場合は先に確定してください）[y/N]: ",
+        default=False,
+    ):
+        return False
+    subprocess.run(
+        ["fcitx5", "-r", "-d"],
+        check=False,
+        timeout=10,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    time.sleep(1.0)
+    cmd = _find_fcitx_config_cmd()
+    if cmd:
+        subprocess.Popen(
+            cmd,
+            start_new_session=True,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        print("Fcitx 5 を再起動し、設定画面を開きました。")
+        if with_latin:
+            print(
+                "入力方式一覧から「Natsc」（必要なら Natsc English/Français/Deutsch/Magyar も）を追加してください。"
+            )
+            print("Natsc Latin を使う場合は「Natsc 設定」→「外国語」タブから対象言語を有効にしてください。")
+        else:
+            print("入力方式一覧から「Natsc」を追加してください（既定 IME は自動変更しません）。")
+    else:
+        print("Fcitx 5 を再起動しました。Fcitx 設定を開き、入力方式に「Natsc」を追加してください。")
+    return True
+
+
 def install_all(
     data_home,
     config_home,
@@ -234,10 +321,17 @@ def install_all(
     enable_services=True,
     skip_build=False,
     dry_run=False,
+    auto_install_deps=True,
+    auto_yes=False,
+    refresh_build=False,
+    fcitx_setup=True,
+    interactive=None,
 ):
     """Build (unless skipped) and install Natsc components into user XDG paths."""
+    _check_not_root()
     for path in (data_home, config_home, state_home):
         validate_path(path, "XDG path")
+    effective_interactive = _is_interactive() if interactive is None else bool(interactive)
 
     targets = ["build", "runtime", "model"]
     if with_candidate_ui:
@@ -271,8 +365,40 @@ def install_all(
         report = doctor.check_all(require_candidate_ui=with_candidate_ui, require_latin=with_latin)
         if not report["ok"]:
             print(doctor.format_report(report), file=sys.stderr)
-            raise RuntimeError("Missing required dependencies; install them and retry (or pass --skip-build).")
-        subprocess.run(["make", *targets], cwd=ROOT, check=True)
+            install_cmd = report.get("install_command")
+            if auto_install_deps and install_cmd:
+                cmd_str = " ".join(install_cmd)
+                should_install = auto_yes or (
+                    effective_interactive
+                    and _confirm(
+                        f"\n不足している依存パッケージをインストールしますか？\n  {cmd_str}\n実行する [y/N]: ",
+                        default=False,
+                    )
+                )
+                if should_install:
+                    _install_distro_packages(report["distro"], install_cmd, auto_yes=auto_yes)
+                    report = doctor.check_all(
+                        require_candidate_ui=with_candidate_ui,
+                        require_latin=with_latin,
+                    )
+            if not report["ok"]:
+                raise RuntimeError(
+                    "Missing required dependencies; install them and retry (or pass --skip-build)."
+                )
+        bazelisk_bin = ensure_bazelisk.ensure_bazelisk(ROOT)
+        make_env = os.environ.copy()
+        make_env["BAZELISK"] = bazelisk_bin
+        if prepare.is_stale(ROOT):
+            should_refresh = refresh_build or auto_yes or (
+                effective_interactive
+                and _confirm(
+                    "\nソース・パッチが更新されています。既存の build/ ソースを退避して再準備しますか？ [Y/n]: ",
+                    default=True,
+                )
+            )
+            if should_refresh:
+                make_env["NATSC_REFRESH_BUILD"] = "1"
+        subprocess.run(["make", *targets], cwd=ROOT, env=make_env, check=True)
 
     # Validate staged sources and destination symlinks before writing.
     files_to_publish = {}
@@ -311,13 +437,20 @@ def install_all(
         print("\n[案内] systemd ユーザーサービスの自動有効化に失敗したため、必要に応じて手動で実行してください:")
         print("  systemctl --user daemon-reload")
         print(f"  systemctl --user enable --now {' '.join(units)}")
-    print("\n次の手順:")
-    print("  1. 入力中の文字があれば確定してから Fcitx 5 を再起動してください。")
-    if with_latin:
-        print("  2. Fcitx 設定から入力方式に「Natsc」（必要なら Natsc English/Français/Deutsch/Magyar も）を追加してください。")
-        print("  3. Natsc Latin を使う場合は「Natsc 設定」→「外国語」タブから対象言語を有効にしてください。")
-    else:
-        print("  2. Fcitx 設定から入力方式に「Natsc」を追加してください（既定 IME は自動変更しません）。")
+    fcitx_handled = False
+    if fcitx_setup:
+        fcitx_handled = _offer_fcitx_setup(
+            with_latin=with_latin,
+            interactive=effective_interactive,
+        )
+    if not fcitx_handled:
+        print("\n次の手順:")
+        print("  1. 入力中の文字があれば確定してから Fcitx 5 を再起動してください。")
+        if with_latin:
+            print("  2. Fcitx 設定から入力方式に「Natsc」（必要なら Natsc English/Français/Deutsch/Magyar も）を追加してください。")
+            print("  3. Natsc Latin を使う場合は「Natsc 設定」→「外国語」タブから対象言語を有効にしてください。")
+        else:
+            print("  2. Fcitx 設定から入力方式に「Natsc」を追加してください（既定 IME は自動変更しません）。")
     return {
         "dry_run": False,
         "runtime": runtime_dir,
@@ -481,6 +614,10 @@ def build_parser():
         target.add_argument("--no-services", action="store_true", help="Skip systemd --user service enable/restart", **default_kwargs)
         target.add_argument("--skip-build", action="store_true", help="Install from existing build/ outputs without building", **default_kwargs)
         target.add_argument("--dry-run", action="store_true", help="Show planned actions without writing files", **default_kwargs)
+        target.add_argument("-y", "--yes", action="store_true", dest="auto_yes", help="Accept dependency/build-refresh prompts automatically", **default_kwargs)
+        target.add_argument("--no-install-deps", action="store_true", help="Do not offer automatic OS dependency installation", **default_kwargs)
+        target.add_argument("--no-fcitx-setup", action="store_true", help="Do not offer restarting Fcitx 5 and opening settings after install", **default_kwargs)
+        target.add_argument("--refresh-build", action="store_true", help="Archive stale build/ prepared sources before building", **default_kwargs)
 
     add_install_flags(parser)
     install_parser = subparsers.add_parser("install", help="Build and install Natsc into user XDG paths")
@@ -497,31 +634,40 @@ def build_parser():
 def main(argv=None):
     parser = build_parser()
     args = parser.parse_args(argv)
-    data_home, config_home, state_home = resolve_xdg_paths()
+    try:
+        _check_not_root()
+        data_home, config_home, state_home = resolve_xdg_paths()
 
-    if args.command == "uninstall":
-        uninstall_all(
-            data_home,
-            config_home,
-            state_home,
-            disable_services=not args.no_services,
-            with_classicui=args.with_classicui,
-            addon_home=args.addon_dir,
-            dry_run=args.dry_run,
-        )
-    else:
-        install_all(
-            data_home,
-            config_home,
-            state_home,
-            with_latin=args.with_latin,
-            with_themes=args.with_themes,
-            with_candidate_ui=not args.no_candidate_ui,
-            with_icons=not args.no_icons,
-            enable_services=not args.no_services,
-            skip_build=args.skip_build,
-            dry_run=args.dry_run,
-        )
+        if args.command == "uninstall":
+            uninstall_all(
+                data_home,
+                config_home,
+                state_home,
+                disable_services=not args.no_services,
+                with_classicui=args.with_classicui,
+                addon_home=args.addon_dir,
+                dry_run=args.dry_run,
+            )
+        else:
+            install_all(
+                data_home,
+                config_home,
+                state_home,
+                with_latin=args.with_latin,
+                with_themes=args.with_themes,
+                with_candidate_ui=not args.no_candidate_ui,
+                with_icons=not args.no_icons,
+                enable_services=not args.no_services,
+                skip_build=args.skip_build,
+                dry_run=args.dry_run,
+                auto_install_deps=not args.no_install_deps,
+                auto_yes=args.auto_yes,
+                refresh_build=args.refresh_build,
+                fcitx_setup=not args.no_fcitx_setup,
+            )
+    except RuntimeError as exc:
+        print(f"[エラー] {exc}", file=sys.stderr)
+        return 1
     return 0
 
 

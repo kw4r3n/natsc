@@ -15,6 +15,7 @@ class DoctorTests(unittest.TestCase):
         self.assertEqual(doctor.detect_distro('ID=cachyos\nID_LIKE=arch\n'), "arch")
         self.assertEqual(doctor.detect_distro('ID=arch\n'), "arch")
         self.assertEqual(doctor.detect_distro('ID=ubuntu\nID_LIKE=debian\n'), "debian")
+        self.assertEqual(doctor.detect_distro('ID=kubuntu\n'), "debian")
         self.assertEqual(doctor.detect_distro('ID=fedora\n'), "fedora")
         self.assertEqual(doctor.detect_distro('ID=alpine\n'), "unknown")
 
@@ -30,24 +31,74 @@ class DoctorTests(unittest.TestCase):
         self.assertEqual(report["missing_required"], [])
         self.assertEqual(report["missing_optional"], [])
         self.assertEqual(report["hints"], {})
+        self.assertIsNone(report["install_command"])
 
-    def test_missing_core_dependency_fails_and_suggests_distro_hint(self):
+    def test_bazelisk_missing_uses_auto_download_on_supported_arch(self):
         def which(name):
-            return None if name == "bazelisk" else f"/usr/bin/{name}"
+            return None if "bazelisk" in name else f"/usr/bin/{name}"
 
         with (
-            patch.object(doctor, "detect_distro", return_value="arch"),
+            patch.object(doctor, "detect_distro", return_value="debian"),
             patch.object(doctor.shutil, "which", side_effect=which),
             patch.object(doctor, "_pkg_config_exists", return_value=True),
             patch.object(doctor, "_python_module_exists", return_value=True),
+            patch.object(doctor.ensure_bazelisk, "arch_spec", return_value={"asset": "bazelisk-linux-amd64"}),
+        ):
+            report = doctor.check_all()
+        self.assertTrue(report["ok"])
+        bazel_item = next(item for item in report["groups"]["core"] if item["name"] == "bazelisk")
+        self.assertTrue(bazel_item["ok"])
+        self.assertIn("auto-download", bazel_item["detail"])
+
+    def test_lrelease_detected_in_usr_lib_qt6_bin(self):
+        def which(name):
+            if name in ("lrelease6", "lrelease-qt6", "lrelease"):
+                return None
+            if name == "/usr/lib/qt6/bin/lrelease":
+                return name
+            return f"/usr/bin/{name}"
+
+        pkg_miss = doctor.subprocess.CompletedProcess(
+            args=["pkg-config"], returncode=1, stdout="", stderr=""
+        )
+        with (
+            patch.object(doctor, "detect_distro", return_value="debian"),
+            patch.object(doctor.shutil, "which", side_effect=which),
+            patch.object(doctor, "_pkg_config_exists", return_value=True),
+            patch.object(doctor, "_python_module_exists", return_value=True),
+            patch.object(doctor.prepare.subprocess, "run", return_value=pkg_miss),
+        ):
+            report = doctor.check_all()
+        self.assertTrue(report["ok"])
+        lrelease_item = next(item for item in report["groups"]["core"] if item["name"] == "lrelease")
+        self.assertEqual(lrelease_item["detail"], "/usr/lib/qt6/bin/lrelease")
+
+    def test_missing_core_dependency_fails_and_suggests_single_merged_command(self):
+        def which(name):
+            return None if name == "cmake" else f"/usr/bin/{name}"
+
+        with (
+            patch.object(doctor, "detect_distro", return_value="debian"),
+            patch.object(doctor.shutil, "which", side_effect=which),
+            patch.object(doctor, "_pkg_config_exists", return_value=False),
+            patch.object(doctor, "_python_module_exists", return_value=False),
         ):
             stdout = io.StringIO()
             with contextlib.redirect_stdout(stdout):
-                code = doctor.main([])
+                code = doctor.main(["--latin"])
+            report = doctor.check_all(require_candidate_ui=True, require_latin=True)
         self.assertEqual(code, 1)
         output = stdout.getvalue()
-        self.assertIn("bazelisk", output)
-        self.assertIn("pacman -S --needed", output)
+        self.assertIn("cmake", output)
+        self.assertIn("sudo apt install", output)
+        self.assertEqual(len(report["hints"]["debian"]), 1)
+        merged = report["hints"]["debian"][0]
+        self.assertIn("libwayland-bin", merged)
+        self.assertIn("python3-pyside6.qtwidgets", merged)
+        self.assertIn("python3-pyside6.qtdbus", merged)
+        self.assertNotIn("wayland-scanner", merged)
+        self.assertEqual(merged.count("python3-pyside6.qtwidgets"), 1)
+        self.assertEqual(report["install_command"][:3], ["sudo", "apt", "install"])
 
     def test_optional_hunspell_and_candidate_ui_flags(self):
         def pkg_exists(name):

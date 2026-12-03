@@ -271,6 +271,54 @@ class PrepareTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "Missing Qt Linguist"):
                 prepare.find_lrelease()
 
+        def pkg_config_which(name):
+            if name == "pkg-config":
+                return "/usr/bin/pkg-config"
+            if name == "/opt/qt6/bin/lrelease":
+                return "/opt/qt6/bin/lrelease"
+            return None
+
+        mock_proc = subprocess.CompletedProcess(
+            args=["pkg-config"], returncode=0, stdout="/opt/qt6/bin\n", stderr=""
+        )
+        with patch.dict(os.environ, {}, clear=True), \
+             patch.object(prepare.shutil, "which", side_effect=pkg_config_which), \
+             patch.object(prepare.subprocess, "run", return_value=mock_proc):
+            self.assertEqual(prepare.find_lrelease(), "/opt/qt6/bin/lrelease")
+
+        with patch.dict(os.environ, {}, clear=True), \
+             patch.object(
+                 prepare.shutil,
+                 "which",
+                 side_effect=lambda name: "/usr/lib/qt6/bin/lrelease" if name == "/usr/lib/qt6/bin/lrelease" else None,
+             ):
+            self.assertEqual(prepare.find_lrelease(), "/usr/lib/qt6/bin/lrelease")
+
+    def test_is_stale_and_refresh_archives_old_sources_and_keeps_models(self):
+        lock = json.loads((self.root / "upstream.json").read_text())
+        for name in ("mozkey", "fcitx-mozc", "llama.cpp"):
+            upstream = self.root / f"upstream-{name}"
+            shutil.copytree(self.root / "build" / name, upstream)
+            lock[name]["url"] = str(upstream)
+        (self.root / "upstream.json").write_text(json.dumps(lock))
+
+        self.assertFalse(prepare.is_stale(self.root))
+        prepare.prepare()
+        self.assertFalse(prepare.is_stale(self.root))
+        models_dir = self.root / "build/models"
+        models_dir.mkdir(parents=True)
+        (models_dir / "keep.gguf").write_bytes(b"gguf")
+
+        (self.root / "overlay/src/local.txt").write_text("updated\n")
+        self.assertTrue(prepare.is_stale(self.root))
+
+        prepare.prepare(refresh=True)
+        self.assertFalse(prepare.is_stale(self.root))
+        self.assertEqual((self.root / "build/mozkey/src/local.txt").read_text(), "updated\n")
+        self.assertEqual((models_dir / "keep.gguf").read_bytes(), b"gguf")
+        archived = list((self.root / "build").glob(".natsc-previous-*/mozkey"))
+        self.assertEqual(len(archived), 1)
+
     def test_run_reports_stderr_on_failure(self):
         stderr = io.StringIO()
         with redirect_stderr(stderr), self.assertRaises(subprocess.CalledProcessError):
