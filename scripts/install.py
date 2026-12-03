@@ -423,6 +423,14 @@ def install_all(
         bazelisk_bin = ensure_bazelisk.ensure_bazelisk(ROOT)
         make_env = os.environ.copy()
         make_env["BAZELISK"] = bazelisk_bin
+        for var in (
+            "ANDROID_HOME",
+            "ANDROID_SDK_ROOT",
+            "ANDROID_NDK_HOME",
+            "ANDROID_NDK_ROOT",
+            "ANDROID_NDK_LATEST_HOME",
+        ):
+            make_env.pop(var, None)
         if prepare.is_stale(ROOT):
             should_refresh = refresh_build or auto_yes or (
                 effective_interactive
