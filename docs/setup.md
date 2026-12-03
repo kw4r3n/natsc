@@ -48,6 +48,7 @@
 
 - **ユーザー辞書 GUI の実行**: PySide6、`gtk-launch`（GTK 3）
 - **Qt Quick 候補パネル**: `wayland-client`・`wayland-scanner`・PySide6・PyGObject/Gio・Qt Quick Controls など（詳細は[Qt Quick 候補パネル](candidate-ui.md#ビルドとインストール)）
+  - Ubuntu 24.04 など APT に `python3-pyside6.*` がない環境では、`./install.sh` が `python3-venv` を使って `~/.local/share/natsc/venv` に `PySide6-Essentials` を自動導入します（`make uninstall` で削除されます）。
 - **外国語補完（Natsc Latin）**: Hunspell の開発用ヘッダー（詳細は[外国語の補完](latin.md#ビルドとインストール)）
 
 ## ビルドとモデル取得

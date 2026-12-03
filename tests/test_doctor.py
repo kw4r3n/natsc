@@ -42,6 +42,7 @@ class DoctorTests(unittest.TestCase):
             patch.object(doctor.shutil, "which", side_effect=which),
             patch.object(doctor, "_pkg_config_exists", return_value=True),
             patch.object(doctor, "_python_module_exists", return_value=True),
+            patch.object(doctor, "_apt_has_package", return_value=True),
             patch.object(doctor.ensure_bazelisk, "arch_spec", return_value={"asset": "bazelisk-linux-amd64"}),
         ):
             report = doctor.check_all()
@@ -82,6 +83,7 @@ class DoctorTests(unittest.TestCase):
             patch.object(doctor.shutil, "which", side_effect=which),
             patch.object(doctor, "_pkg_config_exists", return_value=False),
             patch.object(doctor, "_python_module_exists", return_value=False),
+            patch.object(doctor, "_apt_has_package", return_value=True),
         ):
             stdout = io.StringIO()
             with contextlib.redirect_stdout(stdout):
@@ -100,6 +102,23 @@ class DoctorTests(unittest.TestCase):
         self.assertEqual(merged.count("python3-pyside6.qtwidgets"), 1)
         self.assertEqual(report["install_command"][:3], ["sudo", "apt", "install"])
 
+    def test_debian_without_apt_pyside6_uses_python3_venv_fallback(self):
+        with (
+            patch.object(doctor, "detect_distro", return_value="debian"),
+            patch.object(doctor.shutil, "which", side_effect=lambda name: f"/usr/bin/{name}"),
+            patch.object(doctor, "_pkg_config_exists", return_value=True),
+            patch.object(doctor, "_apt_has_package", return_value=False),
+            patch.object(doctor, "_python_module_exists", side_effect=lambda mod: mod == "gi"),
+            patch.object(doctor, "_venv_python_module_exists", return_value=False),
+        ):
+            report = doctor.check_all(require_candidate_ui=True, require_latin=False)
+        self.assertFalse(report["ok"])
+        self.assertTrue(report["needs_pyside6_venv"])
+        self.assertEqual([item["name"] for item in report["missing_required"]], ["python3-venv"])
+        merged = report["hints"]["debian"][0]
+        self.assertIn("python3-venv", merged)
+        self.assertNotIn("python3-pyside6.", merged)
+
     def test_optional_hunspell_and_candidate_ui_flags(self):
         def pkg_exists(name):
             return name not in ("hunspell", "wayland-client")
@@ -109,6 +128,7 @@ class DoctorTests(unittest.TestCase):
             patch.object(doctor.shutil, "which", side_effect=lambda name: f"/usr/bin/{name}"),
             patch.object(doctor, "_pkg_config_exists", side_effect=pkg_exists),
             patch.object(doctor, "_python_module_exists", return_value=True),
+            patch.object(doctor, "_apt_has_package", return_value=True),
         ):
             # wayland-client is required by default.
             self.assertFalse(doctor.check_all()["ok"])

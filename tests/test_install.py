@@ -403,6 +403,65 @@ class UnifiedInstallTests(unittest.TestCase):
                 ["sudo", "dnf", "install", "-y", "cmake"],
             )
 
+    def test_ensures_pyside6_venv_wires_launchers_and_cleans_up_on_uninstall(self):
+        ok_report = {
+            "ok": True,
+            "distro": "debian",
+            "groups": {"core": []},
+            "missing_required": [],
+            "missing_optional": [],
+            "missing_groups": [],
+            "needs_pyside6_venv": True,
+            "install_command": None,
+            "hints": {},
+        }
+        venv_dir = self.data / "natsc/venv"
+        venv_python = venv_dir / "bin/python3"
+        venv_ready = False
+        run_cmds = []
+
+        def fake_run(cmd, **kwargs):
+            nonlocal venv_ready
+            run_cmds.append(cmd)
+            if "-m" in cmd and "venv" in cmd:
+                venv_python.parent.mkdir(parents=True, exist_ok=True)
+                venv_python.write_text("#!/bin/sh\n")
+                venv_python.chmod(0o755)
+            elif "-m" in cmd and "pip" in cmd and "PySide6-Essentials" in cmd:
+                venv_ready = True
+            return unified_installer.subprocess.CompletedProcess(cmd, 0)
+
+        with (
+            patch.object(unified_installer.doctor, "check_all", return_value=ok_report),
+            patch.object(unified_installer, "_system_has_pyside6", return_value=False),
+            patch.object(unified_installer.doctor, "_venv_python_module_exists", side_effect=lambda _p, _m: venv_ready),
+            patch.object(unified_installer.ensure_bazelisk, "ensure_bazelisk", return_value="/tmp/bazelisk"),
+            patch.object(unified_installer.prepare, "is_stale", return_value=False),
+            patch.object(unified_installer.subprocess, "run", side_effect=fake_run),
+        ):
+            unified_installer.install_all(
+                self.data,
+                self.config,
+                self.state,
+                with_candidate_ui=True,
+                with_icons=False,
+                enable_services=False,
+                fcitx_setup=False,
+                interactive=False,
+            )
+
+        self.assertTrue(any("--system-site-packages" in c for c in run_cmds))
+        self.assertTrue(any("PySide6-Essentials" in c for c in run_cmds))
+        self.assertIn(str(venv_python), (self.config / "systemd/user/natsc-candidate-ui.service").read_text())
+        self.assertIn(str(venv_python), (self.data / "applications/natsc-candidate-ui.desktop").read_text())
+        self.assertIn(str(venv_python), (self.data / "applications/natsc-dictionary.desktop").read_text())
+        self.assertIn("/usr/bin/python3", (self.config / "systemd/user/natsc-inference.service").read_text())
+
+        unified_installer.uninstall_all(
+            self.data, self.config, self.state, disable_services=False
+        )
+        self.assertFalse(venv_dir.exists())
+
     def test_offer_fcitx_setup_restarts_and_opens_settings_when_confirmed(self):
         def which_fcitx(name):
             if name in ("fcitx5", "fcitx5-configtool"):

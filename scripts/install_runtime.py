@@ -46,9 +46,12 @@ def atomic_write(path, data):
         pending.unlink(missing_ok=True)
 
 
-def install(data_home, config_home):
+def install(data_home, config_home, gui_python="/usr/bin/python3"):
     if not data_home.is_absolute() or not config_home.is_absolute():
         raise ValueError("XDG_DATA_HOME and XDG_CONFIG_HOME must be absolute paths")
+    gui_python_path = Path(gui_python)
+    if not gui_python_path.is_absolute() or any(character in str(gui_python_path) for character in "\n\r\0"):
+        raise ValueError("gui_python must be an absolute path without newlines or NUL characters")
     runtime = data_home / "natsc/runtime"
     script = str(runtime / "scripts/run_local.py")
     if any(character in script for character in "\n\r\0"):
@@ -66,11 +69,18 @@ def install(data_home, config_home):
     gui_script = str(runtime / "scripts/natsc_dictionary_gui.py")
     # Desktop Exec escaping has a general string layer and a quoted argument layer.
     gui_argument = desktop_argument(gui_script)
+    if str(gui_python_path) == "/usr/bin/python3":
+        gui_exec = f"Exec=/usr/bin/python3 {gui_argument}"
+    else:
+        gui_exec = (
+            f"Exec=/bin/sh -c {desktop_argument('exec \"$1\" \"$2\"')} _ "
+            f"{desktop_argument(gui_python_path)} {gui_argument}"
+        )
     desktop_bytes = (
         "[Desktop Entry]\nType=Application\nName=Natsc User Dictionary\n"
         "Name[ja]=Natsc ユーザー辞書\nComment=Edit your Natsc Japanese dictionary\n"
         "Comment[ja]=Natsc のユーザー辞書を編集\n"
-        f"Exec=/usr/bin/python3 {gui_argument}\nIcon=accessories-dictionary\n"
+        f"{gui_exec}\nIcon=accessories-dictionary\n"
         "Terminal=false\nCategories=Settings;Utility;\n"
     ).encode()
     desktop_path = data_home / "applications/natsc-dictionary.desktop"

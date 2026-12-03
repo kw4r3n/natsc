@@ -143,7 +143,48 @@ def _find_lrelease():
         return None
 
 
-def build_install_command(distro, groups):
+def _apt_has_package(pkg):
+    apt_cache = shutil.which("apt-cache")
+    if not apt_cache:
+        return False
+    try:
+        return (
+            subprocess.run(
+                [apt_cache, "show", pkg],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                check=False,
+            ).returncode
+            == 0
+        )
+    except OSError:
+        return False
+
+
+def _natsc_venv_python():
+    data_home = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
+    return data_home / "natsc/venv/bin/python3"
+
+
+def _venv_python_module_exists(venv_python, module_name):
+    if not venv_python.is_file() or venv_python.is_symlink():
+        return False
+    return (
+        subprocess.run(
+            [
+                str(venv_python),
+                "-c",
+                f"import importlib.util, sys; sys.exit(0 if importlib.util.find_spec({module_name!r}) else 1)",
+            ],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+        ).returncode
+        == 0
+    )
+
+
+def build_install_command(distro, groups, *, debian_apt_pyside6=True):
     """Return a single deduplicated distro package install command list, or None."""
     if distro not in DISTRO_PACKAGES or not groups:
         return None
@@ -151,9 +192,18 @@ def build_install_command(distro, groups):
     seen = set()
     for group in groups:
         for pkg in DISTRO_PACKAGES[distro].get(group, ()):
+            if distro == "debian" and not debian_apt_pyside6 and pkg.startswith("python3-pyside6."):
+                continue
             if pkg not in seen:
                 seen.add(pkg)
                 packages.append(pkg)
+    if (
+        distro == "debian"
+        and not debian_apt_pyside6
+        and any(g in ("candidate_ui", "dictionary_gui") for g in groups)
+        and "python3-venv" not in seen
+    ):
+        packages.append("python3-venv")
     if not packages:
         return None
     return [*DISTRO_CMD_PREFIX[distro], *packages]
@@ -259,8 +309,30 @@ def check_all(require_candidate_ui=True, require_latin=False):
         found = _pkg_config_exists(pkg)
         core_items.append(_item(pkg, "pkg-config", found, "found" if found else "missing", True))
 
+    debian_apt_pyside6 = True if distro != "debian" else _apt_has_package("python3-pyside6.qtquick")
+    venv_python = _natsc_venv_python()
+    needs_pyside6_venv = False
+
+    def check_pyside6_module(mod, required):
+        nonlocal needs_pyside6_venv
+        if _python_module_exists(mod):
+            return _item(mod, "python-module", True, "found", required)
+        if _venv_python_module_exists(venv_python, mod):
+            return _item(mod, "python-module", True, f"venv ({venv_python})", required)
+        if distro == "debian" and not debian_apt_pyside6:
+            needs_pyside6_venv = True
+            return _item(
+                mod,
+                "python-module",
+                True,
+                "auto-install into ~/.local/share/natsc/venv",
+                False,
+            )
+        return _item(mod, "python-module", False, "missing", required)
+
     wayland_scanner = _find_any_command(["wayland-scanner"])
     wayland_client = _pkg_config_exists("wayland-client")
+    gi_ok = _python_module_exists("gi")
     candidate_items = [
         _item(
             "wayland-scanner",
@@ -276,19 +348,36 @@ def check_all(require_candidate_ui=True, require_latin=False):
             "found" if wayland_client else "missing",
             require_candidate_ui,
         ),
+        *(check_pyside6_module(mod, require_candidate_ui) for mod in ("PySide6", "PySide6.QtQuick", "PySide6.QtWidgets")),
+        _item("gi", "python-module", gi_ok, "found" if gi_ok else "missing", require_candidate_ui),
     ]
-    for mod in ("PySide6", "PySide6.QtQuick", "PySide6.QtWidgets", "gi"):
-        found = _python_module_exists(mod)
-        candidate_items.append(
-            _item(mod, "python-module", found, "found" if found else "missing", require_candidate_ui)
-        )
 
     gtk_launch = _find_any_command(["gtk-launch"])
-    dict_items = []
-    for mod in ("PySide6", "PySide6.QtWidgets", "PySide6.QtDBus"):
-        found = _python_module_exists(mod)
-        dict_items.append(_item(mod, "python-module", found, "found" if found else "missing", False))
-    dict_items.append(_item("gtk-launch", "command", gtk_launch is not None, gtk_launch or "not found", False))
+    dict_items = [
+        *(check_pyside6_module(mod, False) for mod in ("PySide6", "PySide6.QtWidgets", "PySide6.QtDBus")),
+        _item("gtk-launch", "command", gtk_launch is not None, gtk_launch or "not found", False),
+    ]
+
+    if distro == "debian" and not debian_apt_pyside6:
+        ensurepip_ok = _python_module_exists("ensurepip")
+        candidate_items.append(
+            _item(
+                "python3-venv",
+                "python-module",
+                ensurepip_ok,
+                "found" if ensurepip_ok else "missing",
+                require_candidate_ui,
+            )
+        )
+        dict_items.append(
+            _item(
+                "python3-venv",
+                "python-module",
+                ensurepip_ok,
+                "found" if ensurepip_ok else "missing",
+                False,
+            )
+        )
 
     hunspell_ok = _pkg_config_exists("hunspell")
     latin_items = [
@@ -330,18 +419,25 @@ def check_all(require_candidate_ui=True, require_latin=False):
         "missing_required": missing_required,
         "missing_optional": missing_optional,
         "missing_groups": missing_groups,
-        "install_command": build_install_command(distro, missing_groups),
-        "hints": _build_hints(distro, missing_groups),
+        "needs_pyside6_venv": needs_pyside6_venv,
+        "install_command": build_install_command(
+            distro, missing_groups, debian_apt_pyside6=debian_apt_pyside6
+        ),
+        "hints": _build_hints(distro, missing_groups, debian_apt_pyside6=debian_apt_pyside6),
     }
 
 
-def _build_hints(distro, missing_groups):
+def _build_hints(distro, missing_groups, *, debian_apt_pyside6=True):
     if not missing_groups:
         return {}
     targets = [distro] if distro in DISTRO_PACKAGES else ["arch", "debian", "fedora"]
     hints = {}
     for name in targets:
-        cmd = build_install_command(name, missing_groups)
+        cmd = build_install_command(
+            name,
+            missing_groups,
+            debian_apt_pyside6=(debian_apt_pyside6 if name == "debian" and distro == "debian" else True),
+        )
         if cmd:
             hints[name] = [" ".join(cmd)]
     return hints

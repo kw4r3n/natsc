@@ -262,6 +262,38 @@ def _install_distro_packages(distro, install_cmd, auto_yes=False):
     subprocess.run(cmd, env=env, check=True)
 
 
+def _system_has_pyside6():
+    return all(
+        doctor._python_module_exists(mod)
+        for mod in ("PySide6", "PySide6.QtQuick", "PySide6.QtWidgets", "PySide6.QtDBus")
+    )
+
+
+def _ensure_pyside6_venv(data_home):
+    venv_dir = data_home / "natsc/venv"
+    venv_python = venv_dir / "bin/python3"
+    if venv_dir.is_symlink() or venv_python.is_symlink():
+        raise RuntimeError(f"Preserving symlink: {venv_dir}")
+    required_modules = ("PySide6", "PySide6.QtQuick", "PySide6.QtWidgets", "PySide6.QtDBus")
+    if venv_python.is_file() and all(
+        doctor._venv_python_module_exists(venv_python, mod) for mod in required_modules
+    ):
+        return str(venv_python)
+    if not venv_python.is_file():
+        venv_dir.parent.mkdir(parents=True, exist_ok=True)
+        subprocess.run(
+            [sys.executable, "-m", "venv", "--system-site-packages", str(venv_dir)],
+            check=True,
+        )
+    subprocess.run(
+        [str(venv_python), "-m", "pip", "install", "--upgrade", "PySide6-Essentials"],
+        check=True,
+    )
+    if not all(doctor._venv_python_module_exists(venv_python, mod) for mod in required_modules):
+        raise RuntimeError("Failed to verify PySide6-Essentials in Natsc virtualenv.")
+    return str(venv_python)
+
+
 def _find_fcitx_config_cmd():
     if shutil.which("fcitx5-configtool"):
         return ["fcitx5-configtool"]
@@ -361,6 +393,7 @@ def install_all(
             print(f"  9. systemd ユーザーサービス有効化・再起動: {', '.join(units)}")
         return {"dry_run": True, "targets": targets}
 
+    gui_python = "/usr/bin/python3"
     if not skip_build:
         report = doctor.check_all(require_candidate_ui=with_candidate_ui, require_latin=with_latin)
         if not report["ok"]:
@@ -385,6 +418,8 @@ def install_all(
                 raise RuntimeError(
                     "Missing required dependencies; install them and retry (or pass --skip-build)."
                 )
+        if not _system_has_pyside6() and (with_candidate_ui or doctor._python_module_exists("ensurepip")):
+            gui_python = _ensure_pyside6_venv(data_home)
         bazelisk_bin = ensure_bazelisk.ensure_bazelisk(ROOT)
         make_env = os.environ.copy()
         make_env["BAZELISK"] = bazelisk_bin
@@ -399,6 +434,10 @@ def install_all(
             if should_refresh:
                 make_env["NATSC_REFRESH_BUILD"] = "1"
         subprocess.run(["make", *targets], cwd=ROOT, env=make_env, check=True)
+    elif not _system_has_pyside6():
+        venv_python = data_home / "natsc/venv/bin/python3"
+        if venv_python.is_file() and not venv_python.is_symlink():
+            gui_python = str(venv_python)
 
     # Validate staged sources and destination symlinks before writing.
     files_to_publish = {}
@@ -410,12 +449,14 @@ def install_all(
     if with_themes:
         files_to_publish.update(collect_theme_files(data_home))
 
-    runtime_dir, inference_unit = install_runtime.install(data_home, config_home)
+    runtime_dir, inference_unit = install_runtime.install(data_home, config_home, gui_python=gui_python)
     backup_dir = publish_files(files_to_publish, state_home, backup_prefix="install")
 
     candidate_result = None
     if with_candidate_ui:
-        candidate_result = install_candidate_ui.install(data_home, config_home, state_home)
+        candidate_result = install_candidate_ui.install(
+            data_home, config_home, state_home, python_executable=gui_python
+        )
 
     if with_icons:
         _run_icon_cache(data_home)
@@ -465,6 +506,7 @@ def _collect_managed_uninstall_paths(data_home, config_home):
         data_home / "natsc/runtime",
         data_home / "natsc/candidate-ui",
         data_home / "natsc/latin",
+        data_home / "natsc/venv",
         data_home / "fcitx5/natsc-latin",
         data_home / "fcitx5/themes/natsc-light",
         data_home / "fcitx5/themes/natsc-dark",

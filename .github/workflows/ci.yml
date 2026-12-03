@@ -48,7 +48,7 @@ jobs:
       - name: Verify doctor and tool auto-detection
         run: |
           python3 scripts/doctor.py --latin
-          python3 scripts/ensure_bazelisk.py
+          PATH="/usr/bin:/bin" python3 scripts/ensure_bazelisk.py
 
       - name: Verify prepare, candidate-ui, lexical, and Python unit tests
         run: |
@@ -99,6 +99,7 @@ jobs:
           test -f "$HOME/.local/share/fcitx5/addon/natsc.conf"
           test -f "$HOME/.local/share/fcitx5/inputmethod/natsc.conf"
           test -f "$HOME/.local/share/natsc/candidate-ui/libnatscquick.so"
+          "$HOME/.local/share/natsc/venv/bin/python3" -c 'import PySide6.QtQuick, PySide6.QtWidgets, PySide6.QtDBus, gi; print("PySide6+GI OK")'
           make smoke
 
       - name: Verify clean uninstall
