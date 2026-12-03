@@ -130,6 +130,7 @@ class PrebuiltTests(unittest.TestCase):
             src_root, archive_path, target="arch-x86_64", version="v1.0.0", git_sha="deadbeef"
         )
         self.assertEqual(out, archive_path.resolve())
+        self.assertEqual(out.stat().st_mode & 0o777, 0o644)
         self.assertEqual(digest, prebuilt.sha256_file(out))
 
         extracted, meta = prebuilt.extract_local_bundle(out, self.root / "local-extract")

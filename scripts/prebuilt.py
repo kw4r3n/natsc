@@ -347,6 +347,7 @@ def package_bundle(
                     tf.addfile(meta_info, fh)
             finally:
                 meta_tmp.unlink(missing_ok=True)
+        pending.chmod(0o644)
         pending.replace(out_file)
     finally:
         pending.unlink(missing_ok=True)
