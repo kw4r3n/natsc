@@ -21,6 +21,7 @@ DISTRO_CMD_PREFIX = {
     "arch": ["sudo", "pacman", "-S", "--needed"],
     "debian": ["sudo", "apt", "install"],
     "fedora": ["sudo", "dnf", "install"],
+    "opensuse": ["sudo", "zypper", "install"],
 }
 
 DISTRO_PACKAGES = {
@@ -82,6 +83,7 @@ DISTRO_PACKAGES = {
             "gcc-c++",
             "make",
             "pkgconf-pkg-config",
+            "fcitx5",
             "fcitx5-devel",
             "utf8proc-devel",
             "sqlite-devel",
@@ -99,11 +101,36 @@ DISTRO_PACKAGES = {
         "dictionary_gui": ["python3-pyside6", "gtk3"],
         "latin": ["hunspell-devel"],
     },
+    "opensuse": {
+        "core": [
+            "git",
+            "python3",
+            "gcc-c++",
+            "make",
+            "pkgconf-pkg-config",
+            "fcitx5",
+            "fcitx5-devel",
+            "utf8proc-devel",
+            "sqlite3-devel",
+            "qt6-base-devel",
+            "qt6-tools-linguist",
+            "cmake",
+            "ninja",
+        ],
+        "candidate_ui": [
+            "wayland-devel",
+            "python3-pyside6",
+            "python3-gobject",
+            "qt6-declarative-imports",
+        ],
+        "dictionary_gui": ["python3-pyside6", "gtk3-tools"],
+        "latin": ["hunspell-devel"],
+    },
 }
 
 
 def detect_distro(os_release_text=None):
-    """Return 'arch', 'debian', 'fedora', or 'unknown' from os-release contents."""
+    """Return 'arch', 'debian', 'fedora', 'opensuse', or 'unknown' from os-release contents."""
     if os_release_text is None:
         path = Path("/etc/os-release")
         if not path.is_file():
@@ -125,6 +152,8 @@ def detect_distro(os_release_text=None):
         return "debian"
     if any(t in ("fedora", "rhel", "centos", "rocky", "almalinux") for t in tokens):
         return "fedora"
+    if any(t in ("opensuse", "opensuse-tumbleweed", "opensuse-leap", "suse", "sles") for t in tokens):
+        return "opensuse"
     return "unknown"
 
 
@@ -433,7 +462,7 @@ def check_all(require_candidate_ui=True, require_latin=False):
 def _build_hints(distro, missing_groups, *, debian_apt_pyside6=True):
     if not missing_groups:
         return {}
-    targets = [distro] if distro in DISTRO_PACKAGES else ["arch", "debian", "fedora"]
+    targets = [distro] if distro in DISTRO_PACKAGES else ["arch", "debian", "fedora", "opensuse"]
     hints = {}
     for name in targets:
         cmd = build_install_command(

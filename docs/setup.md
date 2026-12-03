@@ -13,7 +13,7 @@
 
 実行すると次を自動で行います。
 
-1. 依存チェック（不足時はディストリ別の 1 行コマンドを表示し、対話時は確認のうえ自動インストール）
+1. 依存チェック（Arch 系・Debian / Ubuntu 系・Fedora 系・openSUSE 系の不足パッケージを 1 行コマンドで表示し、対話時は確認のうえ自動インストール）
 2. `bazelisk`（未導入時は公式リリース `v1.31.0` を SHA-256 検証付きで `build/tools/bazelisk` へ自動取得）および `lrelease`（`PATH` に加え `Qt6Core` の `pkg-config` や `/usr/lib/qt6/bin/lrelease` も自動検出）の解決
 3. ビルド・既定モデル取得・ユーザー領域配置・Fcitx 定義・アイコン・Qt Quick 候補パネル・systemd ユーザーサービス有効化
 4. 完了時の対話確認で同意された場合のみ、Fcitx 5 の再起動と設定画面（`fcitx5-configtool` / `kcmshell6 kcm_fcitx5`）の起動

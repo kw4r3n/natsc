@@ -17,6 +17,8 @@ class DoctorTests(unittest.TestCase):
         self.assertEqual(doctor.detect_distro('ID=ubuntu\nID_LIKE=debian\n'), "debian")
         self.assertEqual(doctor.detect_distro('ID=kubuntu\n'), "debian")
         self.assertEqual(doctor.detect_distro('ID=fedora\n'), "fedora")
+        self.assertEqual(doctor.detect_distro('ID=opensuse-tumbleweed\nID_LIKE="opensuse suse"\n'), "opensuse")
+        self.assertEqual(doctor.detect_distro('ID=opensuse-leap\nID_LIKE="suse opensuse"\n'), "opensuse")
         self.assertEqual(doctor.detect_distro('ID=alpine\n'), "unknown")
 
     def test_check_all_passes_when_all_dependencies_present(self):
@@ -119,6 +121,21 @@ class DoctorTests(unittest.TestCase):
         merged = report["hints"]["debian"][0]
         self.assertIn("python3-venv", merged)
         self.assertNotIn("python3-pyside6.", merged)
+
+    def test_opensuse_generates_single_zypper_command(self):
+        with (
+            patch.object(doctor, "detect_distro", return_value="opensuse"),
+            patch.object(doctor.shutil, "which", side_effect=lambda name: None if name == "cmake" else f"/usr/bin/{name}"),
+            patch.object(doctor, "_pkg_config_exists", return_value=False),
+            patch.object(doctor, "_python_module_exists", return_value=False),
+        ):
+            report = doctor.check_all(require_candidate_ui=True, require_latin=True)
+        self.assertFalse(report["ok"])
+        self.assertEqual(report["install_command"][:3], ["sudo", "zypper", "install"])
+        merged = report["hints"]["opensuse"][0]
+        for pkg in ("fcitx5-devel", "qt6-tools-linguist", "wayland-devel", "gtk3-tools", "hunspell-devel"):
+            self.assertIn(pkg, merged)
+        self.assertEqual(merged.count("python3-pyside6"), 1)
 
     def test_optional_hunspell_and_candidate_ui_flags(self):
         def pkg_exists(name):

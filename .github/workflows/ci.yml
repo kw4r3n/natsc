@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, "fix/**", "ci/**"]
+    branches: [main, "feat/**", "fix/**", "ci/**"]
   pull_request:
   workflow_dispatch:
 
@@ -110,3 +110,87 @@ jobs:
           ./install.sh uninstall --no-services
           test ! -e "$HOME/.local/share/natsc"
           test ! -e "$HOME/.local/share/fcitx5/addon/natsc.conf"
+
+  distro-quick:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: debian-trixie
+            image: debian:trixie
+            bootstrap: apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y python3 ca-certificates
+          - name: fedora-latest
+            image: fedora:latest
+            bootstrap: dnf install -y python3 ca-certificates shadow-utils
+          - name: archlinux-latest
+            image: archlinux:latest
+            bootstrap: pacman -Syu --noconfirm python ca-certificates
+          - name: opensuse-tumbleweed
+            image: opensuse/tumbleweed
+            bootstrap: zypper --non-interactive refresh && zypper --non-interactive install python3 ca-certificates shadow
+    container:
+      image: ${{ matrix.image }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Bootstrap Python and install dependencies from doctor.py
+        run: |
+          ${{ matrix.bootstrap }}
+          python3 scripts/doctor.py --latin || true
+          python3 - <<'PY'
+          import json
+          import os
+          import subprocess
+          import sys
+
+          proc = subprocess.run(
+              [sys.executable, "scripts/doctor.py", "--latin", "--json"],
+              capture_output=True,
+              text=True,
+              check=False,
+          )
+          report = json.loads(proc.stdout)
+          distro = report.get("distro")
+          cmd = report.get("install_command")
+          if cmd:
+              if os.geteuid() == 0 and cmd[0] == "sudo":
+                  cmd = cmd[1:]
+              env = os.environ.copy()
+              if distro == "debian":
+                  env["DEBIAN_FRONTEND"] = "noninteractive"
+                  subprocess.run(["apt-get", "update"], env=env, check=True)
+                  if "-y" not in cmd:
+                      cmd = [*cmd[:2], "-y", *cmd[2:]]
+              elif distro == "fedora" and "-y" not in cmd:
+                  cmd = [*cmd[:2], "-y", *cmd[2:]]
+              elif distro == "arch" and "--noconfirm" not in cmd:
+                  cmd = [*cmd[:3], "--noconfirm", *cmd[3:]]
+              elif distro == "opensuse" and "--non-interactive" not in cmd:
+                  cmd = [cmd[0], "--non-interactive", *cmd[1:]]
+              print("Running:", " ".join(cmd), flush=True)
+              subprocess.run(cmd, env=env, check=True)
+          PY
+
+      - name: Verify doctor, tool auto-detection, build, and unit tests as non-root user
+        run: |
+          id natsc-ci >/dev/null 2>&1 || useradd -m natsc-ci
+          chown -R natsc-ci:natsc-ci "$PWD"
+          su -s /bin/bash natsc-ci -c '
+            set -eu
+            git config --global --add safe.directory "*"
+            python3 scripts/doctor.py --latin
+            PATH="/usr/bin:/bin" python3 scripts/ensure_bazelisk.py
+            sh -n install.sh
+            ./install.sh --dry-run
+            make prepare candidate-ui lexical
+            QT_QPA_PLATFORM=offscreen python3 -m unittest \
+              tests/test_ensure_bazelisk.py \
+              tests/test_doctor.py \
+              tests/test_prepare.py \
+              tests/test_install.py \
+              tests/test_install_runtime.py \
+              tests/test_install_classicui.py -v
+          '

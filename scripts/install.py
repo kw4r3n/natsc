@@ -259,6 +259,11 @@ def _install_distro_packages(distro, install_cmd, auto_yes=False):
         cmd = [*cmd[:4], "--noconfirm", *cmd[4:]]
     elif distro == "fedora" and auto_yes and "-y" not in cmd:
         cmd = [*cmd[:3], "-y", *cmd[3:]]
+    elif distro == "opensuse" and auto_yes and "--non-interactive" not in cmd:
+        if cmd[:2] == ["sudo", "zypper"]:
+            cmd = ["sudo", "zypper", "--non-interactive", *cmd[2:]]
+        elif cmd[:1] == ["zypper"]:
+            cmd = ["zypper", "--non-interactive", *cmd[1:]]
     subprocess.run(cmd, env=env, check=True)
 
 

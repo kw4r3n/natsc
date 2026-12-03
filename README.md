@@ -19,7 +19,7 @@ Linux の Fcitx 5 上で動作する、Mozc ベースのローカル AI ライ�
 ./install.sh
 ```
 
-または `make install` を実行します。依存パッケージのチェック（不足時はディストリ別の導入コマンド提示および対話での自動インストール）、Bazelisk・既定モデルの検証付き取得、ビルド、ユーザー領域配置、Fcitx 定義・アイコン・Qt Quick 候補パネル・サービス有効化までを一括で行います（`lrelease` が `/usr/lib/qt6/bin/lrelease` 等にある場合も自動検出します）。
+または `make install` を実行します（Arch 系・Debian / Ubuntu 系・Fedora 系・openSUSE 系に対応）。依存パッケージのチェック（不足時はディストリ別の導入コマンド提示および対話での自動インストール）、Bazelisk・既定モデルの検証付き取得、ビルド、ユーザー領域配置、Fcitx 定義・アイコン・Qt Quick 候補パネル・サービス有効化までを一括で行います（`lrelease` が `/usr/lib/qt6/bin/lrelease` 等にある場合も自動検出します）。
 
 導入完了時に対話確認で「y」を選ぶと **Fcitx 5 の再起動と設定画面の起動**まで進めます（既定 IME の自動切り替えや既存の Mozc データの変更は行いません）。
 

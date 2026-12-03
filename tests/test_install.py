@@ -404,6 +404,15 @@ class UnifiedInstallTests(unittest.TestCase):
                 ["sudo", "dnf", "install", "-y", "cmake"],
             )
 
+            run_mock.reset_mock()
+            unified_installer._install_distro_packages(
+                "opensuse", ["sudo", "zypper", "install", "cmake"], auto_yes=True
+            )
+            self.assertEqual(
+                run_mock.call_args_list[0].args[0],
+                ["sudo", "zypper", "--non-interactive", "install", "cmake"],
+            )
+
     def test_ensures_pyside6_venv_wires_launchers_and_cleans_up_on_uninstall(self):
         ok_report = {
             "ok": True,

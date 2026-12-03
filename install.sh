@@ -11,7 +11,7 @@ fi
 
 if ! command -v python3 >/dev/null 2>&1; then
   printf '%s\n' "[エラー] python3 が見つかりません。先に Python 3.11 以降をインストールしてください。" >&2
-  printf '%s\n' "例: sudo apt install python3  /  sudo pacman -S python  /  sudo dnf install python3" >&2
+  printf '%s\n' "例: sudo apt install python3  /  sudo pacman -S python  /  sudo dnf install python3  /  sudo zypper install python3" >&2
   exit 1
 fi
 
