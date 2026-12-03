@@ -313,7 +313,7 @@
    DrawAll();
    if (oldMode != composition_mode_ && aux_.empty() && preedit_.empty() &&
        !ic_->inputPanel().candidateList()) {
-@@ -372,10 +459,33 @@
+@@ -372,10 +459,36 @@
  }
  
  void MozcState::SetResultString(const std::string& result_string) {
@@ -338,7 +338,10 @@
 +    const int cursor = preedit_info.cursor();
 +    Text combined;
 +    combined.append(prefix, TextFormatFlag::Underline);
-+    combined.append(std::move(preedit_info));
++    for (size_t i = 0; i < preedit_info.size(); ++i) {
++      combined.append(preedit_info.stringAt(static_cast<int>(i)),
++                      preedit_info.formatAt(static_cast<int>(i)));
++    }
 +    if (cursor >= 0) {
 +      combined.setCursor(static_cast<int>(prefix.size()) + cursor);
 +    }
@@ -348,7 +351,7 @@
    preedit_ = std::move(preedit_info);
  }
  
-@@ -475,6 +585,255 @@
+@@ -475,6 +588,255 @@
    ic_->updateUserInterface(UserInterfaceComponent::InputPanel);
  }
  
