@@ -141,8 +141,8 @@ DISTRO_RUNTIME_PACKAGES = {
             "fcitx5",
             "libutf8proc3",
             "libsqlite3-0",
-            "libqt6widgets6t64",
-            "libqt6dbus6t64",
+            "libqt6widgets6",
+            "libqt6dbus6",
             "libgomp1",
         ],
         "candidate_ui": [
@@ -287,17 +287,20 @@ def _venv_python_module_exists(venv_python, module_name):
     )
 
 
-def build_install_command(distro, groups, *, debian_apt_pyside6=True, runtime_only=False):
+def build_install_command(distro, groups, *, debian_apt_pyside6=True, runtime_only=False, debian_qt6_t64=False):
     """Return a single deduplicated distro package install command list, or None."""
     table = DISTRO_RUNTIME_PACKAGES if runtime_only else DISTRO_PACKAGES
     if distro not in table or not groups:
         return None
+    t64_map = {"libqt6widgets6": "libqt6widgets6t64", "libqt6dbus6": "libqt6dbus6t64"}
     packages = []
     seen = set()
     for group in groups:
         for pkg in table[distro].get(group, ()):
             if distro == "debian" and not debian_apt_pyside6 and pkg.startswith("python3-pyside6."):
                 continue
+            if distro == "debian" and debian_qt6_t64:
+                pkg = t64_map.get(pkg, pkg)
             if pkg not in seen:
                 seen.add(pkg)
                 packages.append(pkg)
@@ -471,6 +474,12 @@ def check_all(require_candidate_ui=True, require_latin=False, runtime_only=False
             core_items.append(_item(pkg, "pkg-config", found, "found" if found else "missing", True))
 
     debian_apt_pyside6 = True if distro != "debian" else _apt_has_package("python3-pyside6.qtquick")
+    debian_qt6_t64 = (
+        distro == "debian"
+        and runtime_only
+        and not _apt_has_package("libqt6widgets6")
+        and _apt_has_package("libqt6widgets6t64")
+    )
     venv_python = _natsc_venv_python()
     needs_pyside6_venv = False
 
@@ -603,15 +612,23 @@ def check_all(require_candidate_ui=True, require_latin=False, runtime_only=False
         "missing_groups": missing_groups,
         "needs_pyside6_venv": needs_pyside6_venv,
         "install_command": build_install_command(
-            distro, missing_groups, debian_apt_pyside6=debian_apt_pyside6, runtime_only=runtime_only
+            distro,
+            missing_groups,
+            debian_apt_pyside6=debian_apt_pyside6,
+            runtime_only=runtime_only,
+            debian_qt6_t64=debian_qt6_t64,
         ),
         "hints": _build_hints(
-            distro, missing_groups, debian_apt_pyside6=debian_apt_pyside6, runtime_only=runtime_only
+            distro,
+            missing_groups,
+            debian_apt_pyside6=debian_apt_pyside6,
+            runtime_only=runtime_only,
+            debian_qt6_t64=debian_qt6_t64,
         ),
     }
 
 
-def _build_hints(distro, missing_groups, *, debian_apt_pyside6=True, runtime_only=False):
+def _build_hints(distro, missing_groups, *, debian_apt_pyside6=True, runtime_only=False, debian_qt6_t64=False):
     if not missing_groups:
         return {}
     table = DISTRO_RUNTIME_PACKAGES if runtime_only else DISTRO_PACKAGES
@@ -623,6 +640,7 @@ def _build_hints(distro, missing_groups, *, debian_apt_pyside6=True, runtime_onl
             missing_groups,
             debian_apt_pyside6=(debian_apt_pyside6 if name == "debian" and distro == "debian" else True),
             runtime_only=runtime_only,
+            debian_qt6_t64=(debian_qt6_t64 if name == "debian" and distro == "debian" else False),
         )
         if cmd:
             hints[name] = [" ".join(cmd)]

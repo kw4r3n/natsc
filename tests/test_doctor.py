@@ -216,6 +216,31 @@ class DoctorTests(unittest.TestCase):
         self.assertNotIn("base-devel", cmd)
         self.assertNotIn("cmake", cmd)
 
+        # Debian 13 (trixie) uses libqt6widgets6 / libqt6dbus6; Ubuntu 24.04 uses *t64.
+        with (
+            patch.object(doctor, "detect_distro", return_value="debian"),
+            patch.object(doctor.shutil, "which", return_value=None),
+            patch.object(doctor, "_list_shared_libraries", return_value=set()),
+            patch.object(doctor, "_python_module_exists", return_value=False),
+            patch.object(doctor, "_apt_has_package", side_effect=lambda p: p in ("libqt6widgets6", "python3-pyside6.qtquick")),
+        ):
+            deb_rep = doctor.check_all(require_candidate_ui=True, runtime_only=True)
+        deb_cmd = " ".join(deb_rep["install_command"])
+        self.assertIn("libqt6widgets6", deb_cmd)
+        self.assertNotIn("libqt6widgets6t64", deb_cmd)
+
+        with (
+            patch.object(doctor, "detect_distro", return_value="debian"),
+            patch.object(doctor.shutil, "which", return_value=None),
+            patch.object(doctor, "_list_shared_libraries", return_value=set()),
+            patch.object(doctor, "_python_module_exists", return_value=False),
+            patch.object(doctor, "_apt_has_package", side_effect=lambda p: p == "libqt6widgets6t64"),
+        ):
+            ubu_rep = doctor.check_all(require_candidate_ui=True, runtime_only=True)
+        ubu_cmd = " ".join(ubu_rep["install_command"])
+        self.assertIn("libqt6widgets6t64", ubu_cmd)
+        self.assertIn("python3-venv", ubu_cmd)
+
 
 if __name__ == "__main__":
     unittest.main()
