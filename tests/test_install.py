@@ -323,6 +323,7 @@ class UnifiedInstallTests(unittest.TestCase):
         with (
             patch.object(unified_installer.doctor, "check_all", side_effect=[missing_report, ok_report]),
             patch.object(unified_installer.doctor, "format_report", return_value="missing cmake"),
+            patch.object(unified_installer, "_system_has_pyside6", return_value=True),
             patch.object(unified_installer.ensure_bazelisk, "ensure_bazelisk", return_value="/tmp/bazelisk"),
             patch.object(unified_installer.prepare, "is_stale", return_value=True),
             patch("builtins.input", side_effect=["y", "y"]),
