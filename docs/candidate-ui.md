@@ -19,6 +19,8 @@ Natsc の標準候補表示です（[ADR 0008](adr/0008-qt-quick-candidate-ui.md
 
 ### 手順
 
+`./install.sh`（または `make install`）を実行すると、Qt Quick 候補パネルとユーザーサービスも既定で一括導入されます（Ubuntu 24.04 等で APT に `python3-pyside6.*` がない場合は `~/.local/share/natsc/venv` に `PySide6-Essentials` を自動導入します）。候補パネルだけをビルド・配置する場合は次を実行します。
+
 ```sh
 make candidate-ui
 make install-candidate-ui

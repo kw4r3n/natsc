@@ -138,6 +138,8 @@ class PrebuiltTests(unittest.TestCase):
         self.assertEqual(meta["version"], "v1.0.0")
         self.assertIn("latin", meta["components"])
         self.assertTrue((extracted / "build/runtime/bin/llama-server").is_file())
+        self.assertTrue((extracted / "LICENSE").is_file())
+        self.assertTrue((extracted / "THIRD_PARTY_NOTICES.md").is_file())
         self.assertEqual((extracted / "install.sh").stat().st_mode & 0o777, 0o755)
 
         archive_bytes = out.read_bytes()

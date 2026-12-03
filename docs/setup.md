@@ -46,7 +46,19 @@ curl -fsSL https://raw.githubusercontent.com/kw4r3n/natsc/main/install.sh | sh
 
 ## 依存関係
 
-### 基本ビルド（IME 本体・推論ランタイム・設定・辞書）
+### ビルド済みバイナリ導入時のランタイム依存（`--runtime-only`）
+
+GitHub Releases のビルド済みバンドルから導入する場合は、Git・C++ コンパイラー・CMake・Ninja・Bazelisk・`*-dev` / `*-devel` ヘッダーは不要で、次の実行時パッケージのみ必要です（`./install.sh` が不足分を検出し、ディストリ別の導入コマンド提示・自動インストールを行います）。
+
+- **基本ランタイム**: Python 3.11 以降、Fcitx 5、Qt 6 ランタイム（Core / Gui / Widgets / DBus）、utf8proc、SQLite 3、OpenMP（`libgomp`）
+- **Qt Quick 候補パネル・辞書 GUI**: `libwayland-client`、PySide6（Ubuntu 24.04 等は `python3-venv` 経由で `~/.local/share/natsc/venv` に自動導入）、PyGObject/Gio、Qt Quick Controls、GTK 3（`gtk-launch`）
+- **外国語補完（`--with-latin`）**: Hunspell 共有ライブラリ
+
+事前にランタイム依存だけ確認したい場合は `python3 scripts/doctor.py --runtime-only`（外国語補完も含める場合は `--latin` を併用）を実行してください。
+
+### ソースビルド時の依存関係
+
+#### 基本ビルド（IME 本体・推論ランタイム・設定・辞書）
 
 - Git、Python 3.11 以降、C++20 コンパイラー、Make、pkg-config
 - Fcitx 5、utf8proc、SQLite 3 の開発用ヘッダー（`sqlite3.h` / `libsqlite3` は日英自動混在入力の英語語彙参照に使用）
@@ -205,6 +217,10 @@ make install-icons
 
 ### 更新手順
 
+かんたん導入（`./install.sh` または `curl -fsSL https://raw.githubusercontent.com/kw4r3n/natsc/main/install.sh | sh`）を使っている場合は、入力中の文字を確定してから同じコマンドを再実行するだけで設定・辞書・学習データを保持したまま更新できます（更新前のファイルは `~/.local/state/natsc/backups/` へ退避されます）。ソースビルドを更新する場合は `./install.sh --from-source --refresh-build` を実行してください。
+
+個別の手動ビルドで更新する場合は次の手順で行います。
+
 1. 必要に応じて `~/.local/share/natsc/`、Fcitx の `addon`/`inputmethod` 定義、systemd ユーザーサービスをバックアップします。
 2. 入力中の文字を確定し、Fcitx 5 を終了します。
 3. 新しいソースで再ビルドしたうえで、`make install-runtime`（および導入済みなら `make install-candidate-ui`、[外国語の補完](latin.md)の配置）を実行します。
@@ -212,7 +228,7 @@ make install-icons
 
 ### アンインストール手順
 
-一括導入を行った場合やユーザー領域の配置をまとめて撤去したい場合は、`make uninstall` で配置ファイルと systemd ユーザーサービスを安全に削除できます（Fcitx 入力方式一覧からの削除と Fcitx 5 再起動は別途行い、native Wayland 用互換ローダーを入れている場合は `python3 scripts/install.py uninstall --with-classicui` を指定してください）。
+一括導入を行った場合やユーザー領域の配置をまとめて撤去したい場合は、`make uninstall`（または `./install.sh uninstall`）で配置ファイルと systemd ユーザーサービスを安全に削除できます（Fcitx 入力方式一覧からの削除と Fcitx 5 再起動は別途行い、native Wayland 用互換ローダーを入れている場合は `python3 scripts/install.py uninstall --with-classicui` を指定してください）。
 
 手動で確認・削除する場合の手順は次のとおりです。
 
@@ -226,7 +242,7 @@ systemctl --user disable --now natsc-candidate-ui.service
 ```
 
 3. ユーザー領域へ配置した Natsc 用ファイルのみを削除します（`XDG_DATA_HOME`・`XDG_CONFIG_HOME` を変更している場合は各パスに読み替えてください。システム領域に配置した場合は管理者権限で削除してください）。
-   - `~/.local/share/natsc/runtime/`、`~/.local/share/natsc/candidate-ui/`、導入済みなら `~/.local/share/natsc/latin/`
+   - `~/.local/share/natsc/runtime/`、`~/.local/share/natsc/candidate-ui/`、`~/.local/share/natsc/venv/`（自動作成された PySide6 用仮想環境）、導入済みなら `~/.local/share/natsc/latin/`
    - `~/.local/share/fcitx5/addon/natsc.conf`、`natscquick.conf`、導入済みなら `natsclatin.conf`
    - `~/.local/share/fcitx5/inputmethod/natsc.conf`、導入済みの `natsc-latin-{en,fr,de,hu}.conf`
    - 導入済みなら `~/.local/share/fcitx5/natsc-latin/`（公開補完データ）

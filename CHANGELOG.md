@@ -1,5 +1,12 @@
 # 変更履歴
 
+## Unreleased
+
+- **ビルド済みバイナリ配布と高速インストーラー**: Ubuntu 24.04 / Debian 13 / Fedora / Arch 系 / openSUSE Tumbleweed（`x86_64`）向けのリリースバンドル作成・SHA-256 検証・自動取得（`scripts/prebuilt.py`、`./install.sh --prebuilt` / `--prebuilt-file` / `--from-source`、`curl ... | sh` 単体導入）およびランタイム最小依存チェック（`doctor.py --runtime-only`）を追加。
+- **複数ディストロ対応と導入体験の改善**: openSUSE（`zypper`）対応、Arch Linux の `libutf8proc` 指定修正、Debian 13 / Ubuntu 24.04 の `libqt6widgets6` / `*t64` および `PySide6` 自動 `venv` 判別、`lrelease` 自動検出、Bazelisk 自動取得（SHA-256 検証付き）、`sudo` ガード、対話での依存導入および完了後の Fcitx 5 再起動・設定起動案内を追加。
+- **移植性・ビルド安定化**: Fcitx 5.1.7（Ubuntu 24.04）および最新コンパイラー向け互換修正（`utf8proc_option_t` 明示キャスト、Addon Factory / Text / EventDispatcher / テストヘルパー互換）、`llama.cpp` の埋め込み WebUI（Hugging Face 取得）無効化と並列ビルド改善。
+- **GitHub Actions CI / リリース基盤**: push/PR 向け 5 ディストロ軽量 CI（`.github/workflows/ci.yml`）、手動 5 ディストロ実機フル検証（`.github/workflows/full-install.yml`）、タグ公開リリースワークフロー（`.github/workflows/release.yml`）を整備。
+
 ## v2026.12.03.1 (2026-12-03)
 
 初回ソースリリース（バイナリ配布は見送り、ソースビルド＋ユーザー領域導入を対象とします）。

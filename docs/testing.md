@@ -46,9 +46,10 @@ build/smoke_fcitx build/smoke --ai
 
 ### 検証済み環境
 
-- **OS・Fcitx・コンパイラ**: CachyOS、Fcitx 5.1.23、GCC 16 を中心に検証しています。
+- **OS・Fcitx・コンパイラ（デスクトップ実機）**: CachyOS、Fcitx 5.1.23、GCC 16 を中心に検証しています。
+- **複数ディストロ自動検証（GitHub Actions）**: Ubuntu 24.04（Fcitx 5.1.7）・Debian 13（Trixie）・Fedora・Arch Linux・openSUSE Tumbleweed のコンテナ／ランナー環境で、フルビルド、`make smoke`、およびクリーン環境でのプリビルド導入・`ldd` 共有ライブラリ検査・`PySide6+GI` 読み込み・アンインストールを通し検証しています。
 - **手動・結合確認**: Fcitx テスト入力欄での基本・AI 結合動作、Zen Browser 上での候補位置および継続表示（native Wayland 含む）、隔離 Xvfb / D-Bus 環境での GUI・候補パネル検証を実施しています。
-- **未網羅の範囲**: すべてのブラウザー・エディター・端末エミュレーターでの長時間常用、異なる拡大率の複数モニター構成、および CachyOS 以外のディストリビューションでの網羅的な動作確認は完了していません。
+- **未網羅の範囲**: すべてのブラウザー・エディター・端末エミュレーターでの長時間常用、異なる拡大率の複数モニター構成、および CachyOS 以外の実デスクトップ環境での網羅的な対話入力確認は完了していません。
 
 ### 機能ごとの制約
 
@@ -57,8 +58,14 @@ build/smoke_fcitx build/smoke --ai
 - **設定・辞書 GUI と Classic UI テーマ**: Qt のデスクトップ配色に依存するため、画面を開いたまま OS テーマを切り替えた場合や特殊なカスタム配色すべてでの表示は未検証です。Classic UI の候補テーマは Classic UI が描画する他の入力方式にも共通適用され、アプリ内の未確定文字の見た目までは変更しません。スクリーンリーダー等の支援技術での検証は未実施です。
 - **Natsc Latin**: 英語・フランス語・ドイツ語・ハンガリー語それぞれの入力方式として手動で切り替えて使用します（自動言語判定や Latin 以外の文字体系は対象外）。公開例文コーパスに基づく統計モデルの制約は[外国語の補完](latin.md#データの出典と制約)を参照してください。
 
-## 検証・ベンチマーク記録
+## 検証とベンチマーク記録
 
 過去の測定条件・生データ・詳細レポートは[検証・比較レポート一覧](reports/README.md)を参照してください。
+
+## GitHub Actions による自動検証
+
+- **軽量 CI（`.github/workflows/ci.yml`）**: push / PR ごとに実行され、`ubuntu-24.04` およびコンテナ 4 環境（`debian:trixie`・`fedora:latest`・`archlinux:latest`・`opensuse/tumbleweed`）で依存検出、`prepare`、`candidate-ui`、`lexical`、Python 単体テスト一式を約 2 分で検証します。
+- **フルインストール検証（`.github/workflows/full-install.yml`）**: 手動実行（`workflow_dispatch`）専用のワークフローです。対象ディストロ（個別または `all`）ごとに、① `./install.sh --from-source --with-latin` でのフルビルド・`make smoke`・バンドル生成・アンインストール、② 開発ツールなしのクリーンコンテナで `./install.sh --prebuilt-file ... --with-latin` を使った高速導入・全バイナリの `ldd` 共有ライブラリ検証・`PySide6+GI` 読み込み・アンインストールを続けて検証します。
+- **リリースビルド（`.github/workflows/release.yml`）**: `v*` タグのプッシュ時または手動公開指定時に 5 環境向けプリビルドアーカイブを検証・生成し、GitHub Releases へ公開します。
 
 [README へ戻る](../README.md)

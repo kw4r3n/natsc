@@ -32,6 +32,9 @@ CANDIDATE_UI_ARTIFACTS = (
 
 SUPPORT_FILES = (
     ("install.sh", 0o755),
+    ("LICENSE", 0o644),
+    ("THIRD_PARTY_NOTICES.md", 0o644),
+    ("upstream.json", 0o644),
     ("scripts/install.py", 0o755),
     ("scripts/install_runtime.py", 0o755),
     ("scripts/install_candidate_ui.py", 0o755),

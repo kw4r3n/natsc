@@ -17,6 +17,8 @@ GitHub Releases のビルド済みバイナリ（Ubuntu 24.04 / Debian 13 / Fedo
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/kw4r3n/natsc/main/install.sh | sh
+# 外国語補完も同時に導入する場合:
+# curl -fsSL https://raw.githubusercontent.com/kw4r3n/natsc/main/install.sh | sh -s -- --with-latin --yes
 ```
 
 リポジトリから実行する場合も `./install.sh`（または `make install`）を実行すると、対応環境ではビルド済みバイナリの取得を自動試行し、未公開・オフライン・非対応環境では自動でソースビルドへ切り替わります。ソースビルドを明示する場合は `./install.sh --from-source` を指定してください。
@@ -52,7 +54,7 @@ curl -fsSL https://raw.githubusercontent.com/kw4r3n/natsc/main/install.sh | sh
 
 ## 対応環境と既知の制約
 
-- **検証環境**: CachyOS、Fcitx 5.1.23、GCC 16 を中心に自動テストおよび結合試験を実施しています。すべてのブラウザー・エディター・端末での長時間常用や、異なる倍率のマルチモニター構成は未網羅です。
+- **検証環境**: 実デスクトップでの検証は CachyOS、Fcitx 5.1.23、GCC 16 を中心に行っています。あわせて GitHub Actions 上で Ubuntu 24.04（Fcitx 5.1.7）・Debian 13・Fedora・Arch Linux・openSUSE Tumbleweed の 5 ディストロについて、ソースビルド・基本結合試験（`make smoke`）・クリーンコンテナでのプリビルド高速導入/削除を自動検証しています。すべてのブラウザー・エディター・端末での長時間常用や、異なる倍率の複数モニター構成は未網羅です。
 - **Qt Quick 候補パネル**: KDE Plasma 6（Wayland / X11）が対象です。native Wayland v2 など未対応の経路やパネル停止時は Classic UI へ自動的にフォールバックします。
 - **AI 補正の制約**: 生成モデル（jinen v2 small Q5_K_M）と逆変換による読み保持検証の仕組み上、期待する候補を選ばない場合や正しい候補を拒否する場合があります。
 - **機密入力欄**: アプリ側がパスワード・機密属性を通知しない場合、属性の検出は保証できません。

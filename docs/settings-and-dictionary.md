@@ -84,9 +84,10 @@ Natsc のデータおよび配置物はすべて専用のパスに保存され�
 | 候補パネル外観設定 | `~/.config/natsc/candidate-ui.ini` | 倍率、一覧幅、説明欄幅、追従待ち時間 |
 | 日英混在の修正学習 | `~/.config/natsc/mixed_learning.tsv` | `F10` / `F6` 修正語の記録 |
 | 外国語補完の選択学習 | `~/.local/state/natsc/latin-selections.sqlite3` | 明示選択した候補（直近 10,000 組） |
-| 導入バックアップ・マニフェスト | `~/.local/state/natsc/backups/` | `install-candidate-ui` 時の退避先 |
+| 導入バックアップ・マニフェスト | `~/.local/state/natsc/backups/` | `./install.sh` / `make install-candidate-ui` 時の退避先 |
 | 常用ランタイム一式 | `~/.local/share/natsc/runtime/` | `make install-runtime` の配置先 |
 | Qt Quick パネル一式 | `~/.local/share/natsc/candidate-ui/` | `make install-candidate-ui` の配置先 |
+| PySide6 用仮想環境（該当時のみ） | `~/.local/share/natsc/venv/` | APT 等に PySide6 がない環境で `./install.sh` が作成 |
 
 設定・辞書 GUI の外観設計と配色規則は [UI デザイン仕様](design.md) を参照してください。
 

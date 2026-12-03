@@ -520,6 +520,9 @@ class UnifiedInstallTests(unittest.TestCase):
         # Package a real bundle from fixture source tree (after writing minimal support files).
         for rel in (
             "install.sh",
+            "LICENSE",
+            "THIRD_PARTY_NOTICES.md",
+            "upstream.json",
             "scripts/install.py",
             "scripts/install_runtime.py",
             "scripts/install_candidate_ui.py",
