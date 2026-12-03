@@ -96,6 +96,7 @@ class DoctorTests(unittest.TestCase):
         self.assertEqual(len(report["hints"]["debian"]), 1)
         merged = report["hints"]["debian"][0]
         self.assertIn("libwayland-bin", merged)
+        self.assertIn("fcitx5-modules-dev", merged)
         self.assertIn("python3-pyside6.qtwidgets", merged)
         self.assertIn("python3-pyside6.qtdbus", merged)
         self.assertNotIn("wayland-scanner", merged)

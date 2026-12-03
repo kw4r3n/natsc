@@ -51,6 +51,8 @@ DISTRO_PACKAGES = {
             "libfcitx5core-dev",
             "libfcitx5utils-dev",
             "libfcitx5config-dev",
+            "fcitx5-modules-dev",
+            "fcitx5",
             "libutf8proc-dev",
             "libsqlite3-dev",
             "qt6-base-dev",
