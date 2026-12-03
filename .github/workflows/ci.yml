@@ -28,11 +28,13 @@ jobs:
           import subprocess
           import sys
 
-          out = subprocess.check_output(
+          proc = subprocess.run(
               [sys.executable, "scripts/doctor.py", "--latin", "--json"],
+              capture_output=True,
               text=True,
+              check=False,
           )
-          report = json.loads(out)
+          report = json.loads(proc.stdout)
           cmd = report.get("install_command")
           if cmd:
               if cmd[:3] == ["sudo", "apt", "install"] and "-y" not in cmd:
