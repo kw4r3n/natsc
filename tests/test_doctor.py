@@ -137,6 +137,10 @@ class DoctorTests(unittest.TestCase):
             self.assertIn(pkg, merged)
         self.assertEqual(merged.count("python3-pyside6"), 1)
 
+    def test_arch_packages_use_libutf8proc(self):
+        self.assertIn("libutf8proc", doctor.DISTRO_PACKAGES["arch"]["core"])
+        self.assertNotIn("utf8proc", doctor.DISTRO_PACKAGES["arch"]["core"])
+
     def test_optional_hunspell_and_candidate_ui_flags(self):
         def pkg_exists(name):
             return name not in ("hunspell", "wayland-client")

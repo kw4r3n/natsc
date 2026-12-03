@@ -63,54 +63,6 @@ jobs:
             tests/test_install_runtime.py \
             tests/test_install_classicui.py -v
 
-  ubuntu-full-install:
-    runs-on: ubuntu-24.04
-    needs: ubuntu-quick
-    timeout-minutes: 60
-    steps:
-      - name: Free disk space for Mozc and llama.cpp build
-        run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
-          for v in ANDROID_HOME ANDROID_SDK_ROOT ANDROID_NDK_HOME ANDROID_NDK_ROOT ANDROID_NDK_LATEST_HOME; do
-            echo "${v}=" >> "$GITHUB_ENV"
-          done
-          df -h
-
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Cache Bazel and downloaded tools
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cache/bazel
-            build/tools
-          key: bazel-ubuntu24-${{ hashFiles('upstream.json', 'patches/**', 'overlay/**', 'scripts/ensure_bazelisk.py') }}
-          restore-keys: |
-            bazel-ubuntu24-
-
-      - name: Run one-command installer
-        run: ./install.sh --yes --no-services --no-fcitx-setup
-
-      - name: Verify installed artifacts and run smoke test
-        run: |
-          test -f "$HOME/.local/share/natsc/runtime/lib/natsc.so"
-          test -x "$HOME/.local/share/natsc/runtime/bin/natsc_settings"
-          test -x "$HOME/.local/share/natsc/runtime/bin/natsc_dictionary"
-          test -x "build/runtime/bin/llama-server"
-          test -x "build/mozkey/src/bazel-bin/zenz_scorer/natsc_scorer"
-          test -f "$HOME/.local/share/fcitx5/addon/natsc.conf"
-          test -f "$HOME/.local/share/fcitx5/inputmethod/natsc.conf"
-          test -f "$HOME/.local/share/natsc/candidate-ui/libnatscquick.so"
-          "$HOME/.local/share/natsc/venv/bin/python3" -c 'import PySide6.QtQuick, PySide6.QtWidgets, PySide6.QtDBus, gi; print("PySide6+GI OK")'
-          make smoke
-
-      - name: Verify clean uninstall
-        run: |
-          ./install.sh uninstall --no-services
-          test ! -e "$HOME/.local/share/natsc"
-          test ! -e "$HOME/.local/share/fcitx5/addon/natsc.conf"
-
   distro-quick:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
@@ -123,7 +75,7 @@ jobs:
             bootstrap: apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y python3 ca-certificates
           - name: fedora-latest
             image: fedora:latest
-            bootstrap: dnf install -y python3 ca-certificates shadow-utils
+            bootstrap: dnf install -y python3 ca-certificates shadow-utils util-linux
           - name: archlinux-latest
             image: archlinux:latest
             bootstrap: pacman -Syu --noconfirm python ca-certificates
@@ -180,6 +132,7 @@ jobs:
           chown -R natsc-ci:natsc-ci "$PWD"
           su -s /bin/bash natsc-ci -c '
             set -eu
+            export HOME=/home/natsc-ci
             git config --global --add safe.directory "*"
             python3 scripts/doctor.py --latin
             PATH="/usr/bin:/bin" python3 scripts/ensure_bazelisk.py

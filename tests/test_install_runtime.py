@@ -167,7 +167,10 @@ class InstallRuntimeTests(unittest.TestCase):
         self.assertFalse(dangling_target.exists())
         self.assertEqual(unit.read_text(), legacy)
 
-    @unittest.skipUnless(importlib.util.find_spec("PySide6"), "Requires PySide6")
+    @unittest.skipUnless(
+        importlib.util.find_spec("PySide6") and importlib.util.find_spec("PySide6.QtTest"),
+        "Requires PySide6 and PySide6.QtTest",
+    )
     def test_dictionary_appearance_survives_source_removal(self):
         runtime, _ = installer.install(self.data, self.config)
         shutil.rmtree(self.source)

@@ -1,0 +1,176 @@
+name: Full Install
+
+on:
+  workflow_dispatch:
+    inputs:
+      distro:
+        description: "Target distro for full installer test"
+        required: true
+        default: "ubuntu-24.04"
+        type: choice
+        options:
+          - ubuntu-24.04
+          - all
+          - debian-trixie
+          - fedora-latest
+          - archlinux-latest
+          - opensuse-tumbleweed
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ inputs.distro }}
+  cancel-in-progress: true
+
+jobs:
+  ubuntu-full-install:
+    if: inputs.distro == 'all' || inputs.distro == 'ubuntu-24.04'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Free disk space for Mozc and llama.cpp build
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          for v in ANDROID_HOME ANDROID_SDK_ROOT ANDROID_NDK_HOME ANDROID_NDK_ROOT ANDROID_NDK_LATEST_HOME; do
+            echo "${v}=" >> "$GITHUB_ENV"
+          done
+          df -h
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Cache Bazel and downloaded tools
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/bazel
+            build/tools
+          key: bazel-ubuntu24-${{ hashFiles('upstream.json', 'patches/**', 'overlay/**', 'scripts/ensure_bazelisk.py') }}
+          restore-keys: |
+            bazel-ubuntu24-
+
+      - name: Run one-command installer
+        run: ./install.sh --yes --no-services --no-fcitx-setup
+
+      - name: Verify installed artifacts and run smoke test
+        run: |
+          test -f "$HOME/.local/share/natsc/runtime/lib/natsc.so"
+          test -x "$HOME/.local/share/natsc/runtime/bin/natsc_settings"
+          test -x "$HOME/.local/share/natsc/runtime/bin/natsc_dictionary"
+          test -x "build/runtime/bin/llama-server"
+          test -x "build/mozkey/src/bazel-bin/zenz_scorer/natsc_scorer"
+          test -f "$HOME/.local/share/fcitx5/addon/natsc.conf"
+          test -f "$HOME/.local/share/fcitx5/inputmethod/natsc.conf"
+          test -f "$HOME/.local/share/natsc/candidate-ui/libnatscquick.so"
+          "$HOME/.local/share/natsc/venv/bin/python3" -c 'import PySide6.QtQuick, PySide6.QtWidgets, PySide6.QtDBus, gi; print("PySide6+GI OK")'
+          make smoke
+
+      - name: Verify clean uninstall
+        run: |
+          ./install.sh uninstall --no-services
+          test ! -e "$HOME/.local/share/natsc"
+          test ! -e "$HOME/.local/share/fcitx5/addon/natsc.conf"
+
+  select-distro-matrix:
+    if: inputs.distro != 'ubuntu-24.04'
+    runs-on: ubuntu-24.04
+    outputs:
+      matrix: ${{ steps.build.outputs.matrix }}
+    steps:
+      - name: Select container distros
+        id: build
+        env:
+          TARGET_DISTRO: ${{ inputs.distro }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+
+          all_distros = [
+              {
+                  "name": "debian-trixie",
+                  "image": "debian:trixie",
+                  "bootstrap": "apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y python3 ca-certificates sudo",
+              },
+              {
+                  "name": "fedora-latest",
+                  "image": "fedora:latest",
+                  "bootstrap": "dnf install -y python3 ca-certificates shadow-utils util-linux sudo tar",
+              },
+              {
+                  "name": "archlinux-latest",
+                  "image": "archlinux:latest",
+                  "bootstrap": "pacman -Syu --noconfirm python ca-certificates sudo",
+              },
+              {
+                  "name": "opensuse-tumbleweed",
+                  "image": "opensuse/tumbleweed",
+                  "bootstrap": "zypper --non-interactive refresh && zypper --non-interactive install python3 ca-certificates shadow sudo",
+              },
+          ]
+          target = os.environ["TARGET_DISTRO"]
+          selected = all_distros if target == "all" else [d for d in all_distros if d["name"] == target]
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"matrix={json.dumps({'include': selected})}\n")
+          PY
+
+  distro-full-install:
+    needs: select-distro-matrix
+    if: inputs.distro != 'ubuntu-24.04'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.select-distro-matrix.outputs.matrix) }}
+    container:
+      image: ${{ matrix.image }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Bootstrap Python, sudo, and non-root CI user
+        run: |
+          ${{ matrix.bootstrap }}
+          id natsc-ci >/dev/null 2>&1 || useradd -m natsc-ci
+          mkdir -p /etc/sudoers.d /home/natsc-ci/.cache/bazel
+          cat <<'EOF' > /etc/sudoers.d/natsc-ci
+          Defaults env_keep += "DEBIAN_FRONTEND"
+          natsc-ci ALL=(ALL) NOPASSWD: ALL
+          EOF
+          chmod 0440 /etc/sudoers.d/natsc-ci
+          chown -R natsc-ci:natsc-ci /home/natsc-ci "$PWD"
+
+      - name: Cache Bazel and downloaded tools
+        uses: actions/cache@v4
+        with:
+          path: |
+            /home/natsc-ci/.cache/bazel
+            build/tools
+          key: bazel-${{ matrix.name }}-${{ hashFiles('upstream.json', 'patches/**', 'overlay/**', 'scripts/ensure_bazelisk.py') }}
+          restore-keys: |
+            bazel-${{ matrix.name }}-
+
+      - name: Run one-command installer, verify artifacts, smoke test, and uninstall
+        run: |
+          chown -R natsc-ci:natsc-ci /home/natsc-ci "$PWD"
+          su -s /bin/bash natsc-ci -c '
+            set -eu
+            export HOME=/home/natsc-ci
+            export DEBIAN_FRONTEND=noninteractive
+            unset ANDROID_HOME ANDROID_SDK_ROOT ANDROID_NDK_HOME ANDROID_NDK_ROOT ANDROID_NDK_LATEST_HOME
+            git config --global --add safe.directory "*"
+            ./install.sh --yes --no-services --no-fcitx-setup
+            test -f "$HOME/.local/share/natsc/runtime/lib/natsc.so"
+            test -x "$HOME/.local/share/natsc/runtime/bin/natsc_settings"
+            test -x "$HOME/.local/share/natsc/runtime/bin/natsc_dictionary"
+            test -x "build/runtime/bin/llama-server"
+            test -x "build/mozkey/src/bazel-bin/zenz_scorer/natsc_scorer"
+            test -f "$HOME/.local/share/fcitx5/addon/natsc.conf"
+            test -f "$HOME/.local/share/fcitx5/inputmethod/natsc.conf"
+            test -f "$HOME/.local/share/natsc/candidate-ui/libnatscquick.so"
+            PY_BIN="$HOME/.local/share/natsc/venv/bin/python3"
+            [ -x "$PY_BIN" ] || PY_BIN="python3"
+            "$PY_BIN" -c "import PySide6.QtQuick, PySide6.QtWidgets, PySide6.QtDBus, gi; print(\"PySide6+GI OK\")"
+            make smoke
+            ./install.sh uninstall --no-services
+            test ! -e "$HOME/.local/share/natsc"
+            test ! -e "$HOME/.local/share/fcitx5/addon/natsc.conf"
+          '

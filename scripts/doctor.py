@@ -32,7 +32,7 @@ DISTRO_PACKAGES = {
             "base-devel",
             "pkgconf",
             "fcitx5",
-            "utf8proc",
+            "libutf8proc",
             "sqlite",
             "qt6-base",
             "qt6-tools",
