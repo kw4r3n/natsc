@@ -1,6 +1,6 @@
 # 変更履歴
 
-## Unreleased
+## v2026.12.04.1 (2026-12-04)
 
 - **ビルド済みバイナリ配布と高速インストーラー**: Ubuntu 24.04 / Debian 13 / Fedora / Arch 系 / openSUSE Tumbleweed（`x86_64`）向けのリリースバンドル作成・SHA-256 検証・自動取得（`scripts/prebuilt.py`、`./install.sh --prebuilt` / `--prebuilt-file` / `--from-source`、`curl ... | sh` 単体導入）およびランタイム最小依存チェック（`doctor.py --runtime-only`）を追加。
 - **複数ディストロ対応と導入体験の改善**: openSUSE（`zypper`）対応、Arch Linux の `libutf8proc` 指定修正、Debian 13 / Ubuntu 24.04 の `libqt6widgets6` / `*t64` および `PySide6` 自動 `venv` 判別、`lrelease` 自動検出、Bazelisk 自動取得（SHA-256 検証付き）、`sudo` ガード、対話での依存導入および完了後の Fcitx 5 再起動・設定起動案内を追加。

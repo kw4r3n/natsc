@@ -104,11 +104,13 @@ jobs:
             python3 - <<PY
           import json, os, subprocess, sys
           subprocess.run([sys.executable, "scripts/doctor.py", "--latin"], check=False)
-          rep = json.loads(subprocess.check_output([sys.executable, "scripts/doctor.py", "--latin", "--json"], text=True))
+          proc = subprocess.run([sys.executable, "scripts/doctor.py", "--latin", "--json"], capture_output=True, text=True, check=False)
+          rep = json.loads(proc.stdout)
           cmd = rep.get("install_command")
           if cmd:
+              env = {**os.environ, "DEBIAN_FRONTEND": "noninteractive"}
               if rep.get("distro") == "debian":
-                  subprocess.run(["sudo", "apt", "update"], check=True)
+                  subprocess.run(["sudo", "apt", "update"], env=env, check=True)
                   if "-y" not in cmd:
                       cmd = [*cmd[:3], "-y", *cmd[3:]]
               elif rep.get("distro") == "arch" and "--noconfirm" not in cmd:
@@ -117,7 +119,7 @@ jobs:
                   cmd = [*cmd[:3], "-y", *cmd[3:]]
               elif rep.get("distro") == "opensuse" and "--non-interactive" not in cmd:
                   cmd = [*cmd[:2], "--non-interactive", *cmd[2:]]
-              subprocess.run(cmd, check=True)
+              subprocess.run(cmd, env=env, check=True)
           PY
             GGML_NATIVE=OFF make build runtime candidate-ui lexical smoke
             python3 scripts/prebuilt.py package \
@@ -154,7 +156,7 @@ jobs:
             export HOME=/home/natsc-user
             export DEBIAN_FRONTEND=noninteractive
             mkdir -p /tmp/verify-extract
-            tar -xzf "/dist/natsc-$TARGET_NAME.tar.gz" -C /tmp/verify-extract
+            python3 -c '\''import os, tarfile; tarfile.open("/dist/natsc-" + os.environ["TARGET_NAME"] + ".tar.gz", "r:*").extractall("/tmp/verify-extract")'\''
             /tmp/verify-extract/install.sh --with-latin --yes --no-services --no-fcitx-setup
             for bin in \
               "$HOME/.local/share/natsc/runtime/lib/natsc.so" \
@@ -205,10 +207,11 @@ jobs:
           cd release-assets
           sha256sum natsc-*.tar.gz > SHA256SUMS.txt
           cat SHA256SUMS.txt
-          if gh release view "$TAG_NAME" >/dev/null 2>&1; then
-            gh release upload "$TAG_NAME" natsc-*.tar.gz SHA256SUMS.txt --clobber
+          if gh release view "$TAG_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG_NAME" natsc-*.tar.gz SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --clobber
           else
             gh release create "$TAG_NAME" natsc-*.tar.gz SHA256SUMS.txt \
+              --repo "$GITHUB_REPOSITORY" \
               --title "Natsc $TAG_NAME" \
               --generate-notes
           fi
