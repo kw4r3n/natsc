@@ -272,7 +272,7 @@ def _system_has_pyside6():
 def _ensure_pyside6_venv(data_home):
     venv_dir = data_home / "natsc/venv"
     venv_python = venv_dir / "bin/python3"
-    if venv_dir.is_symlink() or venv_python.is_symlink():
+    if venv_dir.is_symlink() or venv_python.parent.is_symlink():
         raise RuntimeError(f"Preserving symlink: {venv_dir}")
     required_modules = ("PySide6", "PySide6.QtQuick", "PySide6.QtWidgets", "PySide6.QtDBus")
     if venv_python.is_file() and all(
@@ -435,8 +435,9 @@ def install_all(
                 make_env["NATSC_REFRESH_BUILD"] = "1"
         subprocess.run(["make", *targets], cwd=ROOT, env=make_env, check=True)
     elif not _system_has_pyside6():
-        venv_python = data_home / "natsc/venv/bin/python3"
-        if venv_python.is_file() and not venv_python.is_symlink():
+        venv_dir = data_home / "natsc/venv"
+        venv_python = venv_dir / "bin/python3"
+        if not venv_dir.is_symlink() and not venv_python.parent.is_symlink() and venv_python.is_file():
             gui_python = str(venv_python)
 
     # Validate staged sources and destination symlinks before writing.

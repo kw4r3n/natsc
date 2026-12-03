@@ -426,8 +426,7 @@ class UnifiedInstallTests(unittest.TestCase):
             run_cmds.append(cmd)
             if "-m" in cmd and "venv" in cmd:
                 venv_python.parent.mkdir(parents=True, exist_ok=True)
-                venv_python.write_text("#!/bin/sh\n")
-                venv_python.chmod(0o755)
+                venv_python.symlink_to(sys.executable)
             elif "-m" in cmd and "pip" in cmd and "PySide6-Essentials" in cmd:
                 venv_ready = True
             return unified_installer.subprocess.CompletedProcess(cmd, 0)
@@ -450,6 +449,8 @@ class UnifiedInstallTests(unittest.TestCase):
                 fcitx_setup=False,
                 interactive=False,
             )
+            # Re-running when venv/bin/python3 is a symlink must reuse it without failing.
+            self.assertEqual(unified_installer._ensure_pyside6_venv(self.data), str(venv_python))
 
         self.assertTrue(any("--system-site-packages" in c for c in run_cmds))
         self.assertTrue(any("PySide6-Essentials" in c for c in run_cmds))

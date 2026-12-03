@@ -169,7 +169,8 @@ def _natsc_venv_python():
 
 
 def _venv_python_module_exists(venv_python, module_name):
-    if not venv_python.is_file() or venv_python.is_symlink():
+    venv_dir = venv_python.parent.parent
+    if venv_dir.is_symlink() or venv_python.parent.is_symlink() or not venv_python.is_file():
         return False
     return (
         subprocess.run(
