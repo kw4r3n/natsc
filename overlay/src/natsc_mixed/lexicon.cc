@@ -87,7 +87,11 @@ EnglishLexicon::EnglishLexicon(const std::filesystem::path& sqlite_path) {
   if (!sqlite_path.empty()) Open(sqlite_path);
 }
 
-EnglishLexicon::~EnglishLexicon() { sqlite3_close(database_); }
+EnglishLexicon::~EnglishLexicon() {
+  sqlite3_finalize(word_stmt_);
+  sqlite3_finalize(prefix_stmt_);
+  sqlite3_close(database_);
+}
 
 void EnglishLexicon::Open(const std::filesystem::path& path) {
   sqlite3* opened = nullptr;
@@ -97,32 +101,39 @@ void EnglishLexicon::Open(const std::filesystem::path& path) {
     return;
   }
   sqlite3_busy_timeout(opened, 5);
-  sqlite3_stmt* raw = nullptr;
+  sqlite3_stmt* word_stmt = nullptr;
+  sqlite3_stmt* prefix_stmt = nullptr;
   const bool ok =
-      sqlite3_prepare_v2(opened, "SELECT count FROM words LIMIT 1", -1, &raw, nullptr) == SQLITE_OK;
-  sqlite3_finalize(raw);
+      sqlite3_prepare_v2(opened, "SELECT count FROM words WHERE word=?", -1, &word_stmt, nullptr) ==
+          SQLITE_OK &&
+      sqlite3_prepare_v2(
+          opened,
+          "SELECT 1 FROM words WHERE word>=? AND word<? AND (length(word) > 2 OR count >= ?) "
+          "LIMIT 1",
+          -1, &prefix_stmt, nullptr) == SQLITE_OK;
   if (!ok) {
+    sqlite3_finalize(word_stmt);
+    sqlite3_finalize(prefix_stmt);
     sqlite3_close(opened);
     return;
   }
   database_ = opened;
+  word_stmt_ = word_stmt;
+  prefix_stmt_ = prefix_stmt;
 }
 
 int EnglishLexicon::WordFrequency(std::string_view word) const {
   if (word.empty() || word.size() > 64) return 0;
   int best = BuiltinHas(word) ? kBuiltinFrequency : 0;
-  if (database_ == nullptr) return best;
-  sqlite3_stmt* raw = nullptr;
-  if (sqlite3_prepare_v2(database_, "SELECT count FROM words WHERE word=?", -1, &raw, nullptr) !=
-      SQLITE_OK) {
-    return best;
-  }
-  std::unique_ptr<sqlite3_stmt, decltype(&sqlite3_finalize)> statement(raw, sqlite3_finalize);
-  sqlite3_bind_text(raw, 1, word.data(), static_cast<int>(word.size()), SQLITE_TRANSIENT);
-  if (sqlite3_step(raw) == SQLITE_ROW) {
-    const int count = sqlite3_column_int(raw, 0);
+  if (word_stmt_ == nullptr) return best;
+  sqlite3_reset(word_stmt_);
+  sqlite3_clear_bindings(word_stmt_);
+  sqlite3_bind_text(word_stmt_, 1, word.data(), static_cast<int>(word.size()), SQLITE_TRANSIENT);
+  if (sqlite3_step(word_stmt_) == SQLITE_ROW) {
+    const int count = sqlite3_column_int(word_stmt_, 0);
     if (word.size() > 2 || count >= kMinShortWordCount) best = std::max(best, count);
   }
+  sqlite3_reset(word_stmt_);
   return best;
 }
 
@@ -133,18 +144,18 @@ bool EnglishLexicon::IsExactWord(std::string_view word) const {
 bool EnglishLexicon::HasPrefix(std::string_view prefix) const {
   if (prefix.empty() || prefix.size() > 64) return false;
   if (BuiltinHasPrefix(prefix)) return true;
-  if (database_ == nullptr) return false;
-  sqlite3_stmt* raw = nullptr;
-  if (sqlite3_prepare_v2(database_,
-                         "SELECT 1 FROM words WHERE word>=? AND word<? LIMIT 1", -1, &raw,
-                         nullptr) != SQLITE_OK) {
-    return false;
-  }
-  std::unique_ptr<sqlite3_stmt, decltype(&sqlite3_finalize)> statement(raw, sqlite3_finalize);
+  if (prefix_stmt_ == nullptr) return false;
   const std::string upper = std::string(prefix) + "\xF4\x8F\xBF\xBF";
-  sqlite3_bind_text(raw, 1, prefix.data(), static_cast<int>(prefix.size()), SQLITE_TRANSIENT);
-  sqlite3_bind_text(raw, 2, upper.data(), static_cast<int>(upper.size()), SQLITE_TRANSIENT);
-  return sqlite3_step(raw) == SQLITE_ROW;
+  sqlite3_reset(prefix_stmt_);
+  sqlite3_clear_bindings(prefix_stmt_);
+  sqlite3_bind_text(prefix_stmt_, 1, prefix.data(), static_cast<int>(prefix.size()),
+                    SQLITE_TRANSIENT);
+  sqlite3_bind_text(prefix_stmt_, 2, upper.data(), static_cast<int>(upper.size()),
+                    SQLITE_TRANSIENT);
+  sqlite3_bind_int(prefix_stmt_, 3, kMinShortWordCount);
+  const bool found = sqlite3_step(prefix_stmt_) == SQLITE_ROW;
+  sqlite3_reset(prefix_stmt_);
+  return found;
 }
 
 }  // namespace natsc::mixed

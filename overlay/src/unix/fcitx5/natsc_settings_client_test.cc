@@ -108,8 +108,68 @@ TEST_F(NatscSettingsClientTest, MenuLanguageIsSharedAndReloadable) {
     EXPECT_STREQ(NatscUiText("Natsc Settings"), std::string(language) == "ja" ? "Natsc 設定" : "Natsc Settings");
     EXPECT_STREQ(NatscUiText("User Dictionary"), std::string(language) == "ja" ? "ユーザー辞書" : "User Dictionary");
     EXPECT_STREQ(NatscUiText("Hiragana"), std::string(language) == "ja" ? "ひらがな" : "Hiragana");
+    EXPECT_STREQ(NatscUiText("Auto-detect Japanese and English in mixed input"),
+                 std::string(language) == "ja"
+                     ? "日英混在入力を自動判定する"
+                     : "Auto-detect Japanese and English in mixed input");
     EXPECT_STREQ(NatscUiText("Untranslated"), "Untranslated");
   }
+}
+
+TEST_F(NatscSettingsClientTest, SystemUiLanguageParsesLanguageListAndFallbacks) {
+  const auto path = std::filesystem::path(mozc::SystemUtil::GetUserProfileDirectory()) / "ui.ini";
+  { std::ofstream out(path); out << "[UI]\nLanguage=system\n"; }
+  auto save_env = [](const char* name) -> std::optional<std::string> {
+    if (const char* v = std::getenv(name)) return std::string(v);
+    return std::nullopt;
+  };
+  const auto prev_language = save_env("LANGUAGE");
+  const auto prev_lc_all = save_env("LC_ALL");
+  const auto prev_lc_messages = save_env("LC_MESSAGES");
+  const auto prev_lang = save_env("LANG");
+  ScopeExit restore([&] {
+    auto restore_one = [](const char* name, const std::optional<std::string>& value) {
+      if (value) setenv(name, value->c_str(), 1);
+      else unsetenv(name);
+    };
+    restore_one("LANGUAGE", prev_language);
+    restore_one("LC_ALL", prev_lc_all);
+    restore_one("LC_MESSAGES", prev_lc_messages);
+    restore_one("LANG", prev_lang);
+    ReloadNatscUiLanguage();
+  });
+
+  unsetenv("LANGUAGE");
+  unsetenv("LC_ALL");
+  unsetenv("LC_MESSAGES");
+  unsetenv("LANG");
+
+  setenv("LANGUAGE", ":en_US:ja_JP", 1);
+  ReloadNatscUiLanguage();
+  EXPECT_FALSE(natscJapaneseUi);
+
+  setenv("LANGUAGE", "::ja_JP:en_US", 1);
+  ReloadNatscUiLanguage();
+  EXPECT_TRUE(natscJapaneseUi);
+
+  setenv("LANGUAGE", "::", 1);
+  setenv("LC_ALL", "ja_JP.UTF-8", 1);
+  ReloadNatscUiLanguage();
+  EXPECT_TRUE(natscJapaneseUi);
+
+  setenv("LC_ALL", "C", 1);
+  setenv("LC_MESSAGES", "ja_JP.UTF-8", 1);
+  ReloadNatscUiLanguage();
+  EXPECT_FALSE(natscJapaneseUi);
+
+  unsetenv("LC_ALL");
+  ReloadNatscUiLanguage();
+  EXPECT_TRUE(natscJapaneseUi);
+
+  unsetenv("LC_MESSAGES");
+  setenv("LANG", "ja_JP.UTF-8", 1);
+  ReloadNatscUiLanguage();
+  EXPECT_TRUE(natscJapaneseUi);
 }
 
 TEST_F(NatscSettingsClientTest, ExistingClientsRefreshDirectModeBindings) {

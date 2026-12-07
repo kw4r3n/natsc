@@ -6,6 +6,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <cerrno>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
@@ -39,11 +40,21 @@ std::string LearningStore::NormalizeWord(std::string_view raw) {
 bool LearningStore::Load() {
   std::error_code error;
   const auto status = std::filesystem::symlink_status(path_, error);
+  if (error) {
+    if (error == std::errc::no_such_file_or_directory) {
+      words_.clear();
+      return true;
+    }
+    return false;
+  }
   if (std::filesystem::is_symlink(status)) return false;
-  words_.clear();
-  if (!std::filesystem::exists(status)) return true;
+  if (!std::filesystem::exists(status)) {
+    words_.clear();
+    return true;
+  }
   std::ifstream input(path_);
   if (!input) return false;
+  words_.clear();
   std::string line;
   while (std::getline(input, line)) {
     const size_t tab = line.find('\t');
@@ -124,13 +135,19 @@ bool LearningStore::Save() const {
   size_t written = 0;
   while (ok && written < data.size()) {
     const ssize_t count = write(descriptor, data.data() + written, data.size() - written);
-    if (count <= 0) {
+    if (count < 0) {
+      if (errno == EINTR) continue;
+      ok = false;
+    } else if (count == 0) {
       ok = false;
     } else {
       written += static_cast<size_t>(count);
     }
   }
-  ok = ok && fsync(descriptor) == 0;
+  while (ok && fsync(descriptor) != 0) {
+    if (errno == EINTR) continue;
+    ok = false;
+  }
   ok = (close(descriptor) == 0) && ok;
   if (ok) {
     std::filesystem::rename(temporary, path_, error);

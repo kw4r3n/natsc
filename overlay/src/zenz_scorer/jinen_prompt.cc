@@ -7,8 +7,48 @@
 #include <memory>
 
 namespace mozc::zenz_scorer {
+namespace {
 
-std::optional<std::string> NormalizeJinenPrompt(std::string_view prompt) {
+constexpr std::string_view kLeftContextTag = "\uee02";
+constexpr std::string_view kInputTag = "\uee00";
+
+std::optional<std::string> TrimNormalizedPrompt(std::string normalized, size_t max_bytes) {
+  if (normalized.size() <= max_bytes) {
+    return normalized;
+  }
+  if (!std::string_view(normalized).starts_with(kLeftContextTag)) {
+    return std::nullopt;
+  }
+  const size_t input_pos = normalized.find(kInputTag, kLeftContextTag.size());
+  if (input_pos == std::string::npos) {
+    return std::nullopt;
+  }
+  const size_t tail_len = normalized.size() - input_pos;
+  if (tail_len > max_bytes) {
+    return std::nullopt;
+  }
+  if (kLeftContextTag.size() + tail_len >= max_bytes) {
+    return normalized.substr(input_pos);
+  }
+  const size_t max_context_bytes = max_bytes - kLeftContextTag.size() - tail_len;
+  const size_t context_len = input_pos - kLeftContextTag.size();
+  size_t start = kLeftContextTag.size() + (context_len - max_context_bytes);
+  while (start < input_pos && (static_cast<unsigned char>(normalized[start]) & 0xC0) == 0x80) {
+    ++start;
+  }
+  if (start >= input_pos) {
+    return normalized.substr(input_pos);
+  }
+  std::string trimmed;
+  trimmed.reserve(kLeftContextTag.size() + (normalized.size() - start));
+  trimmed.append(kLeftContextTag);
+  trimmed.append(normalized.data() + start, normalized.size() - start);
+  return trimmed;
+}
+
+}  // namespace
+
+std::optional<std::string> NormalizeJinenPrompt(std::string_view prompt, size_t max_bytes) {
   if (prompt.empty()) {
     return std::string{};
   }
@@ -25,7 +65,9 @@ std::optional<std::string> NormalizeJinenPrompt(std::string_view prompt) {
   if (size < 0 || !buffer) {
     return std::nullopt;
   }
-  return std::string(reinterpret_cast<const char*>(buffer.get()), static_cast<size_t>(size));
+  return TrimNormalizedPrompt(
+      std::string(reinterpret_cast<const char*>(buffer.get()), static_cast<size_t>(size)),
+      max_bytes);
 }
 
 }  // namespace mozc::zenz_scorer

@@ -32,8 +32,11 @@ bool SettingsClient::Read(QVariantMap* state) {
 bool SettingsClient::GetConfig(mozc::config::Config* config) {
   QVariantMap state;
   if (!Read(&state)) return false;
-  const auto decoded = QByteArray::fromBase64(state.value("Data").toString().toLatin1());
-  return !decoded.isEmpty() && config->ParseFromArray(decoded.constData(), decoded.size());
+  const auto decoded = QByteArray::fromBase64Encoding(
+      state.value("Data").toString().toLatin1(),
+      QByteArray::Base64Encoding | QByteArray::AbortOnBase64DecodingErrors);
+  if (decoded.decodingStatus != QByteArray::Base64DecodingStatus::Ok) return false;
+  return config->ParseFromArray(decoded.decoded.constData(), decoded.decoded.size());
 }
 
 bool SettingsClient::Request(const QVariantMap& request) {

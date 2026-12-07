@@ -1,7 +1,13 @@
 #ifndef NATSC_PROFILE_PROFILE_H_
 #define NATSC_PROFILE_PROFILE_H_
 
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include <cerrno>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <optional>
 #include <string>
@@ -28,16 +34,27 @@ inline std::optional<std::filesystem::path> EnsureUserProfileDirectory(
   } else {
     return fail("An absolute XDG_CONFIG_HOME or HOME is required.");
   }
-  const auto profile = root / "natsc";
   std::error_code ec;
-  if (fs::is_symlink(fs::symlink_status(profile, ec))) {
-    return fail("Refusing a symlink profile directory.");
+  fs::create_directories(root, ec);
+  if (ec) return fail(ec.message());
+  const auto profile = root / "natsc";
+  if (::mkdir(profile.c_str(), 0700) != 0 && errno != EEXIST) {
+    return fail(std::strerror(errno));
   }
-  ec.clear();
-  fs::create_directories(profile, ec);
-  if (ec) return fail(ec.message());
-  fs::permissions(profile, fs::perms::owner_all, fs::perm_options::replace, ec);
-  if (ec) return fail(ec.message());
+  const int fd =
+      ::open(profile.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+  if (fd < 0) {
+    if (errno == ELOOP) return fail("Refusing a symlink profile directory.");
+    return fail(std::strerror(errno));
+  }
+  struct FdCloser {
+    int fd;
+    ~FdCloser() { ::close(fd); }
+  } closer{fd};
+  struct stat st;
+  if (::fstat(fd, &st) != 0) return fail(std::strerror(errno));
+  if (!S_ISDIR(st.st_mode)) return fail("Profile path is not a directory.");
+  if (::fchmod(fd, 0700) != 0) return fail(std::strerror(errno));
   mozc::SystemUtil::SetUserProfileDirectory(profile.string());
   return profile;
 }

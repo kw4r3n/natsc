@@ -74,6 +74,7 @@ Match MatchMora(std::string_view rest) {
     return {Kind::kFull, 1};
   }
   if (rest.size() >= 2 && rest[0] == rest[1] && CanDouble(rest[0])) {
+    if (rest.size() >= 3 && rest[2] == rest[0]) return {};
     const Match inner = MatchMora(rest.substr(1));
     if (inner.kind == Kind::kFull) return {Kind::kFull, inner.length + 1};
     return inner.kind == Kind::kPrefix ? Match{Kind::kPrefix, 0} : Match{};

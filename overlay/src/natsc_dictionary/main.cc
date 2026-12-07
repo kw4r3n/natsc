@@ -51,15 +51,22 @@ int Run(int argc, char** argv) {
   }
 
   Dictionary::Entry entry;
+  std::string_view raw_key;
   if (action != "list") {
     if (!mozc::Util::IsValidUtf8(argv[2]) || !mozc::Util::IsValidUtf8(argv[3])) return Fail("Invalid UTF-8.");
+    raw_key = argv[2];
     entry.set_key(mozc::user_dictionary::NormalizeReading(argv[2]));
     entry.set_value(argv[3]);
     Dictionary::PosType pos = Dictionary::NOUN;
-    if ((argc == 5 || action == "update") && (!Dictionary::PosType_Parse(argv[4], &pos) || pos == Dictionary::NO_POS)) return Fail("Invalid POS name.");
+    if ((argc == 5 || action == "update") &&
+        (!Dictionary::PosType_Parse(argv[4], &pos) || (action == "add" && pos == Dictionary::NO_POS))) {
+      return Fail("Invalid POS name.");
+    }
     entry.set_pos(pos);
-    if (const auto status = mozc::user_dictionary::ValidateEntry(entry); !status.ok()) return Fail(status.ToString());
-    if (!mozc::user_dictionary::IsValidReading(entry.key())) return Fail("Invalid reading.");
+    if (action == "add") {
+      if (const auto status = mozc::user_dictionary::ValidateEntry(entry); !status.ok()) return Fail(status.ToString());
+      if (!mozc::user_dictionary::IsValidReading(entry.key())) return Fail("Invalid reading.");
+    }
   }
 
   Dictionary::Entry replacement;
@@ -79,14 +86,15 @@ int Run(int argc, char** argv) {
   if (!profile) return Fail(profile_error);
   umask(0077);
   const auto filename = *profile / "user_dictionary.db";
+  const auto lockfile = *profile / ".user_dictionary.db.lock";
   std::error_code error;
-  for (const auto& path : {filename, fs::path(filename.string() + ".tmp")}) {
+  for (const auto& path : {filename, fs::path(filename.string() + ".tmp"), lockfile}) {
     error.clear();
     if (fs::is_symlink(fs::symlink_status(path, error))) return Fail("Refusing a symlink dictionary file.");
   }
 
   mozc::UserDictionaryStorage storage(filename.string());
-  if (!storage.Lock()) return Fail("Dictionary is busy; retry after the other editor exits.");
+  if (action != "list" && !storage.Lock()) return Fail("Dictionary is busy; retry after the other editor exits.");
   const auto loaded = storage.Load();
   if (!loaded.ok() && !absl::IsNotFound(loaded)) return Fail(loaded.ToString());
   auto id = storage.GetUserDictionaryId("Natsc");
@@ -104,6 +112,10 @@ int Run(int argc, char** argv) {
     }
     return 0;
   }
+  const auto matches_lookup = [&](const Dictionary::Entry& item, bool match_pos) {
+    return (item.key() == entry.key() || item.key() == raw_key) &&
+           item.value() == entry.value() && (!match_pos || item.pos() == entry.pos());
+  };
   bool changed = false;
   if (action == "add") {
     for (const auto& item : dictionary->entries()) {
@@ -115,7 +127,7 @@ int Run(int argc, char** argv) {
   } else if (action == "update") {
     Dictionary::Entry* target = nullptr;
     for (auto& item : *dictionary->mutable_entries()) {
-      if (item.key() == entry.key() && item.value() == entry.value() && item.pos() == entry.pos()) target = &item;
+      if (matches_lookup(item, true)) target = &item;
       else if (item.key() == replacement.key() && item.value() == replacement.value() && item.pos() == replacement.pos())
         return Fail("Entry already exists; original entry preserved.");
     }
@@ -127,7 +139,7 @@ int Run(int argc, char** argv) {
   } else {
     for (int index = dictionary->entries_size() - 1; index >= 0; --index) {
       const auto& item = dictionary->entries(index);
-      if (item.key() == entry.key() && item.value() == entry.value() && (argc == 4 || item.pos() == entry.pos())) {
+      if (matches_lookup(item, argc == 5)) {
         dictionary->mutable_entries()->DeleteSubrange(index, 1);
         changed = true;
       }
