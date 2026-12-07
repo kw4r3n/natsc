@@ -168,6 +168,7 @@ std::vector<std::string> Model::Predict(const std::vector<std::string>& context,
                                        const std::string& prefix) const {
   if (context.empty()) return {};
   const auto normalized = Normalize(prefix);
+  if (!prefix.empty() && normalized.empty()) return {};
   for (size_t width = std::min<size_t>(2, context.size()); width > 0; --width) {
     std::string key;
     for (size_t index = context.size() - width; index < context.size(); ++index) {

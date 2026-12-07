@@ -160,6 +160,8 @@ int main(int argc, char** argv) {
   sqlite3_close(database);
   {
     natsc::latin::SelectionHistory history(evict);
+    Check(history.Learn("en", {}, "kaaab", "waaab"), "updating existing row at 10000 boundary does not evict");
+    Check(history.Candidates("en", {}, "aaa") == std::vector<std::string>{"first"}, "oldest row kept at 10000 boundary");
     Check(history.Learn("en", {}, "aac", "newerone"), "insert row 10001 triggers eviction");
     Check(history.Learn("en", {}, "aad", "newertwo"), "insert row 10002 triggers eviction");
     Check(history.Candidates("en", {}, "aaa").empty(), "oldest row 1 evicted");
@@ -169,6 +171,12 @@ int main(int argc, char** argv) {
     Check(history.Candidates("en", {}, "aad") == std::vector<std::string>{"newertwo"}, "newest row 10002 kept");
   }
   Check(sqlite3_open(evict.c_str(), &database) == SQLITE_OK, "reopen eviction DB to verify row count");
+  sqlite3_stmt* mode_stmt = nullptr;
+  Check(sqlite3_prepare_v2(database, "PRAGMA journal_mode", -1, &mode_stmt, nullptr) == SQLITE_OK &&
+        sqlite3_step(mode_stmt) == SQLITE_ROW &&
+        std::string(reinterpret_cast<const char*>(sqlite3_column_text(mode_stmt, 0))) == "wal",
+        "history enables WAL journal mode");
+  sqlite3_finalize(mode_stmt);
   sqlite3_stmt* count_stmt = nullptr;
   Check(sqlite3_prepare_v2(database, "SELECT COUNT(*) FROM selections", -1, &count_stmt, nullptr) == SQLITE_OK &&
         sqlite3_step(count_stmt) == SQLITE_ROW && sqlite3_column_int64(count_stmt, 0) == 10000, "eviction keeps exactly 10000 rows");

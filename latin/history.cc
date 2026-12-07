@@ -60,15 +60,26 @@ std::filesystem::path SelectionHistoryPath() {
 }
 
 SelectionHistory::SelectionHistory(const std::filesystem::path& file) {
-  if (!file.is_absolute()) return;
+  if (!file.is_absolute() || !file.has_filename()) return;
+  const auto parent = file.parent_path();
+  const auto name = file.filename();
   std::error_code error;
-  std::filesystem::create_directories(file.parent_path(), error);
+  std::filesystem::create_directories(parent, error);
+  if (error) return;
+  const int dir_fd = open(parent.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+  if (dir_fd < 0) return;
   struct stat status;
-  if (error || lstat(file.parent_path().c_str(), &status) != 0 || !S_ISDIR(status.st_mode) ||
-      status.st_uid != geteuid() || !(status.st_mode & S_IWUSR) || chmod(file.parent_path().c_str(), 0700) != 0) return;
-  int descriptor = open(file.c_str(), O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600);
+  const bool dir_safe = fstat(dir_fd, &status) == 0 && S_ISDIR(status.st_mode) &&
+                        status.st_uid == geteuid() && (status.st_mode & S_IWUSR) &&
+                        fchmod(dir_fd, 0700) == 0;
+  if (!dir_safe) {
+    close(dir_fd);
+    return;
+  }
+  int descriptor = openat(dir_fd, name.c_str(), O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600);
   const bool created = descriptor >= 0;
-  if (!created && errno == EEXIST) descriptor = open(file.c_str(), O_RDWR | O_CLOEXEC | O_NOFOLLOW);
+  if (!created && errno == EEXIST) descriptor = openat(dir_fd, name.c_str(), O_RDWR | O_CLOEXEC | O_NOFOLLOW);
+  close(dir_fd);
   if (descriptor < 0) return;
   const bool safe = fstat(descriptor, &status) == 0 && S_ISREG(status.st_mode) && status.st_uid == geteuid() &&
                     status.st_nlink == 1 && (status.st_mode & S_IWUSR) && fchmod(descriptor, 0600) == 0;
@@ -110,8 +121,13 @@ SelectionHistory::SelectionHistory(const std::filesystem::path& file) {
     valid = valid && sqlite3_exec(database, "COMMIT", nullptr, nullptr, nullptr) == SQLITE_OK;
     if (!valid) sqlite3_exec(database, "ROLLBACK", nullptr, nullptr, nullptr);
   }
-  if (valid) database_ = database;
-  else sqlite3_close(database);
+  if (valid) {
+    sqlite3_exec(database, "PRAGMA journal_mode=WAL", nullptr, nullptr, nullptr);
+    sqlite3_exec(database, "PRAGMA synchronous=NORMAL", nullptr, nullptr, nullptr);
+    database_ = database;
+  } else {
+    sqlite3_close(database);
+  }
 }
 
 SelectionHistory::~SelectionHistory() { sqlite3_close(database_); }
@@ -148,9 +164,12 @@ bool SelectionHistory::Learn(const std::string& language, const std::vector<std:
       "INSERT INTO selections VALUES(?,?,?,?,?,1,(SELECT COALESCE(MAX(last_selected),0)+1 FROM selections)) "
       "ON CONFLICT(language,context,input,word) DO UPDATE SET display=excluded.display,"
       "count=MIN(selections.count+1,1000000),last_selected=excluded.last_selected", values);
-  const bool saved = update && sqlite3_step(update.get()) == SQLITE_DONE &&
-      sqlite3_exec(database_, "DELETE FROM selections WHERE (language,context,input,word) IN "
-          "(SELECT language,context,input,word FROM selections ORDER BY last_selected DESC LIMIT -1 OFFSET 10000)",
+  bool saved = update && sqlite3_step(update.get()) == SQLITE_DONE;
+  update.reset();
+  saved = saved &&
+      sqlite3_exec(database_,
+          "DELETE FROM selections WHERE last_selected <= "
+          "(SELECT last_selected FROM selections ORDER BY last_selected DESC LIMIT 1 OFFSET 10000)",
           nullptr, nullptr, nullptr) == SQLITE_OK &&
       sqlite3_exec(database_, "COMMIT", nullptr, nullptr, nullptr) == SQLITE_OK;
   if (!saved) sqlite3_exec(database_, "ROLLBACK", nullptr, nullptr, nullptr);
