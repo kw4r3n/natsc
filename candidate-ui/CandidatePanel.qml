@@ -123,9 +123,6 @@ Rectangle {
                         font.family: Qt.application.font.family
                         font.pointSize: Qt.application.font.pointSize + 3
                     }
-                    ToolTip.visible: rowMouse.containsMouse
-                    ToolTip.delay: 600
-                    ToolTip.text: modelData + (candidates.comments[index].length ? "\n" + candidates.comments[index] : "")
                     MouseArea {
                         id: rowMouse
                         anchors.fill: parent
@@ -150,7 +147,9 @@ Rectangle {
                 objectName: "descriptionScroll"
                 visible: details.hasDescription
                 anchors.fill: parent
-                anchors.margins: Math.min(12, details.height / 4)
+                anchors.leftMargin: 12
+                anchors.rightMargin: 12
+                anchors.topMargin: Math.min(12, details.height / 4)
                 anchors.bottomMargin: descriptionHint.visible ? descriptionHint.height + 16 : Math.min(12, details.height / 4)
                 clip: true
                 contentWidth: width
@@ -169,7 +168,7 @@ Rectangle {
                 Text {
                     id: detailText
                     objectName: "descriptionText"
-                    width: parent.width - 12
+                    width: Math.max(0, detailScroll.width - 12)
                     text: panel.selectedWord + (panel.selectedComment.length ? "\n\n" + panel.selectedComment : "")
                     textFormat: Text.PlainText
                     wrapMode: Text.Wrap
@@ -185,7 +184,7 @@ Rectangle {
                 anchors.bottom: parent.bottom
                 anchors.bottomMargin: 8
                 width: parent.width - 24
-                visible: candidates.hasDetails && details.height >= 100
+                visible: candidates.hasDetails && details.height >= descriptionHint.implicitHeight + 64
                     && detailText.implicitHeight > details.height - 24
                 text: candidates.japaneseUi ? "説明: Ctrl+Alt+\nPageUp / PageDown" : "Scroll: Ctrl+Alt+\nPageUp / PageDown"
                 textFormat: Text.PlainText
@@ -204,6 +203,8 @@ Rectangle {
             color: "#b0c0d1"
             font: Qt.application.font
             wrapMode: Text.Wrap
+            maximumLineCount: 2
+            elide: Text.ElideRight
         }
         Row {
             id: paging

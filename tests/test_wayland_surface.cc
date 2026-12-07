@@ -5,15 +5,25 @@
 #include <wayland-server.h>
 #include <wayland-server-protocol.h>
 #include <atomic>
-#include <cassert>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <fcntl.h>
 #include <sys/socket.h>
 #include <thread>
+#include <tuple>
 #include <unistd.h>
 #include <vector>
 
 namespace {
+void Check(bool ok, const char *expr, int line) {
+    if (!ok) {
+        std::fprintf(stderr, "Check failed at %s:%d: %s\n", __FILE__, line, expr);
+        std::abort();
+    }
+}
+#define CHECK(expr) Check(static_cast<bool>(expr), #expr, __LINE__)
+
 std::vector<uint8_t> solidPixels(uint32_t color) {
     std::vector<uint8_t> pixels(80 * 40 * 4);
     for (size_t i = 0; i < pixels.size(); i += 4) std::memcpy(pixels.data() + i, &color, 4);
@@ -24,10 +34,11 @@ std::vector<uint8_t> solidPixels(uint32_t color) {
 struct Server {
     wl_display *display = wl_display_create();
     wl_global *panelGlobal = nullptr;
+    wl_global *seatGlobal = nullptr;
     wl_resource *surface = nullptr, *buffer = nullptr, *pointer = nullptr;
     bool overlay = false, inputEmpty = false;
     std::atomic<int> frames{0}, hidden{0}, surfaces{0}, roles{0}, overlays{0};
-    std::atomic<int> pointerReleases{0}, seatReleases{0};
+    std::atomic<int> pointerReleases{0}, seatReleases{0}, seatBinds{0}, pointerBinds{0};
     std::atomic<bool> pixelsCorrect{false}, deferReleases{false};
     std::atomic<uint32_t> lastColor{0};
     std::vector<wl_resource *> heldBuffers;
@@ -40,10 +51,10 @@ struct Server {
         wl_display_init_shm(display);
         wl_global_create(display, &wl_compositor_interface, 4, this, bindCompositor);
         panelGlobal = wl_global_create(display, &zwp_input_panel_v1_interface, 1, this, bindPanel);
-        wl_global_create(display, &wl_seat_interface, 5, this, bindSeat);
-        assert(pipe2(wakeFds, O_CLOEXEC) == 0 && pipe2(ackFds, O_CLOEXEC) == 0);
+        seatGlobal = wl_global_create(display, &wl_seat_interface, 5, this, bindSeat);
+        CHECK(pipe2(wakeFds, O_CLOEXEC) == 0 && pipe2(ackFds, O_CLOEXEC) == 0);
         wakeSource = wl_event_loop_add_fd(wl_display_get_event_loop(display), wakeFds[0], WL_EVENT_READABLE, onWake, this);
-        assert(wakeSource);
+        CHECK(wakeSource);
         cleanup.listener.notify = [](wl_listener *listener, void *) {
             auto *cleanup = reinterpret_cast<Cleanup *>(listener);
             wl_display_terminate(cleanup->server->display);
@@ -69,16 +80,26 @@ struct Server {
         } else if (cmd == 'G' && s->panelGlobal) {
             wl_global_destroy(s->panelGlobal);
             s->panelGlobal = nullptr;
+        } else if (cmd == 'S' && s->seatGlobal) {
+            wl_global_destroy(s->seatGlobal);
+            s->pointer = nullptr;
+            s->seatGlobal = wl_global_create(s->display, &wl_seat_interface, 5, s, bindSeat);
+        } else if (cmd == 'M' && s->pointer && s->surface) {
+            wl_pointer_send_enter(s->pointer, 10, s->surface, wl_fixed_from_int(15), wl_fixed_from_int(20));
+            wl_pointer_send_motion(s->pointer, 11, wl_fixed_from_int(10), wl_fixed_from_int(12));
+            wl_pointer_send_motion(s->pointer, 12, wl_fixed_from_int(20), wl_fixed_from_int(24));
+            wl_pointer_send_motion(s->pointer, 13, wl_fixed_from_int(30), wl_fixed_from_int(36));
+            wl_pointer_send_frame(s->pointer);
         }
         wl_display_flush_clients(s->display);
         char ack = cmd;
-        if (write(s->ackFds[1], &ack, 1) != 1) assert(false);
+        CHECK(write(s->ackFds[1], &ack, 1) == 1);
         return 0;
     }
     void command(char cmd) {
-        if (write(wakeFds[1], &cmd, 1) != 1) assert(false);
+        CHECK(write(wakeFds[1], &cmd, 1) == 1);
         char ack = 0;
-        if (read(ackFds[0], &ack, 1) != 1) assert(false);
+        CHECK(read(ackFds[0], &ack, 1) == 1);
     }
     static void destroy(wl_client *, wl_resource *resource) { wl_resource_destroy(resource); }
     static void attach(wl_client *, wl_resource *resource, wl_resource *buffer, int32_t, int32_t) {
@@ -102,12 +123,12 @@ struct Server {
             }
             return;
         }
-        assert(s.overlay);
+        CHECK(s.overlay);
         // ClassicUI shares this client and cannot wrap our raw wl_surface.
         // Every recreated surface must exclude input unless compatibility is confirmed.
-        assert(s.inputEmpty == !s.mouseEnabled);
+        CHECK(s.inputEmpty == !s.mouseEnabled);
         auto *buffer = wl_shm_buffer_get(s.buffer);
-        assert(buffer && wl_shm_buffer_get_width(buffer) == 80 && wl_shm_buffer_get_height(buffer) == 40);
+        CHECK(buffer && wl_shm_buffer_get_width(buffer) == 80 && wl_shm_buffer_get_height(buffer) == 40);
         wl_shm_buffer_begin_access(buffer);
         const uint32_t color = *static_cast<uint32_t *>(wl_shm_buffer_get_data(buffer));
         s.lastColor = color;
@@ -146,7 +167,7 @@ struct Server {
         }();
         wl_resource_set_implementation(s->surface, &implementation, s, nullptr);
     }
-    static void changeRegion(wl_client *, wl_resource *, int32_t, int32_t, int32_t, int32_t) { assert(false); }
+    static void changeRegion(wl_client *, wl_resource *, int32_t, int32_t, int32_t, int32_t) { CHECK(false); }
     static void createRegion(wl_client *client, wl_resource *, uint32_t id) {
         auto *resource = wl_resource_create(client, &wl_region_interface, 1, id);
         static const struct wl_region_interface implementation = {destroy, changeRegion, changeRegion};
@@ -157,7 +178,7 @@ struct Server {
         static const auto implementation=[] { struct wl_compositor_interface result{};result.create_surface=createSurface;result.create_region=createRegion;return result; }();
         wl_resource_set_implementation(resource,&implementation,data,nullptr);
     }
-    static void setToplevel(wl_client *, wl_resource *, wl_resource *, uint32_t) { assert(false); }
+    static void setToplevel(wl_client *, wl_resource *, wl_resource *, uint32_t) { CHECK(false); }
     static void setOverlay(wl_client *, wl_resource *resource) {
         auto *server=static_cast<Server *>(wl_resource_get_user_data(resource));server->overlay=true;++server->overlays;
     }
@@ -183,12 +204,15 @@ struct Server {
     }
     static void getPointer(wl_client *client, wl_resource *seat, uint32_t id) {
         auto *s=static_cast<Server *>(wl_resource_get_user_data(seat));
+        ++s->pointerBinds;
         s->pointer=wl_resource_create(client,&wl_pointer_interface,5,id);
         static const struct wl_pointer_interface implementation={setCursor,releasePointer};
         wl_resource_set_implementation(s->pointer,&implementation,s,nullptr);
     }
-    static void unused(wl_client *,wl_resource *,uint32_t) { assert(false); }
+    static void unused(wl_client *,wl_resource *,uint32_t) { CHECK(false); }
     static void bindSeat(wl_client *client, void *data, uint32_t version, uint32_t id) {
+        auto *s = static_cast<Server *>(data);
+        ++s->seatBinds;
         auto *resource=wl_resource_create(client,&wl_seat_interface,version,id);
         static const struct wl_seat_interface implementation={getPointer,unused,unused,releaseSeat};
         wl_resource_set_implementation(resource,&implementation,data,nullptr);
@@ -198,84 +222,106 @@ struct Server {
 };
 
 void run(bool mouseEnabled) {
-    int sockets[2];assert(socketpair(AF_UNIX,SOCK_STREAM|SOCK_CLOEXEC,0,sockets)==0);
+    int sockets[2];CHECK(socketpair(AF_UNIX,SOCK_STREAM|SOCK_CLOEXEC,0,sockets)==0);
     Server server(mouseEnabled);
-    auto *client=wl_client_create(server.display,sockets[0]);assert(client);
+    auto *client=wl_client_create(server.display,sockets[0]);CHECK(client);
     wl_client_add_destroy_listener(client,&server.cleanup.listener);
     std::thread thread([&]{wl_display_run(server.display);});
-    auto *display=wl_display_connect_to_fd(sockets[1]);assert(display);
+    auto *display=wl_display_connect_to_fd(sockets[1]);CHECK(display);
     std::vector<int> events;
+    std::vector<std::tuple<int, double, double>> pointerEvents;
+    bool strictInitialCoords = true;
     {
         WaylandSurface surface(display,[&](int kind,double x,double y,uint32_t revision){
-            assert(revision==9);
-            if (kind==4) { assert(x==0 && y==15); } else { assert(x==15 && y==20); }
+            CHECK(revision==9);
+            if (strictInitialCoords) {
+                if (kind==4) { CHECK(x==0 && y==15); } else { CHECK(x==15 && y==20); }
+            }
+            pointerEvents.emplace_back(kind, x, y);
             events.push_back(kind);
         }, mouseEnabled);
-        assert(!surface.ready());
-        assert(wl_display_roundtrip(display)>=0);
-        assert(wl_display_roundtrip(display)>=0);
-        assert(surface.ready());
+        CHECK(!surface.ready());
+        CHECK(wl_display_roundtrip(display)>=0);
+        CHECK(wl_display_roundtrip(display)>=0);
+        CHECK(surface.ready());
         std::vector<uint8_t> pixels = solidPixels(0xff1c2530);
         surface.present(2049,40,80*4,9,pixels); // Invalid dimensions cannot reach wl_shm.
-        assert(wl_display_roundtrip(display)>=0);assert(server.frames==0);
+        CHECK(wl_display_roundtrip(display)>=0);CHECK(server.frames==0);
         surface.present(80,40,80*4,9,pixels);
-        assert(wl_display_roundtrip(display)>=0);
-        assert(server.frames==1 && server.pixelsCorrect);
-        assert(events == (mouseEnabled ? std::vector<int>{0,1,2,4} : std::vector<int>{}));
-        surface.hide();assert(wl_display_roundtrip(display)>=0);assert(server.hidden==1);
+        CHECK(wl_display_roundtrip(display)>=0);
+        CHECK(server.frames==1 && server.pixelsCorrect);
+        CHECK(events == (mouseEnabled ? std::vector<int>{0,1,2,4} : std::vector<int>{}));
+        surface.hide();CHECK(wl_display_roundtrip(display)>=0);CHECK(server.hidden==1);
         surface.present(80,40,80*4,9,pixels);
-        assert(wl_display_roundtrip(display)>=0);assert(server.frames==2);assert(server.surfaces==2);assert(server.roles==2 && server.overlays==2);
-        assert(events == (mouseEnabled ? std::vector<int>{0,1,2,4} : std::vector<int>{}));
+        CHECK(wl_display_roundtrip(display)>=0);CHECK(server.frames==2);CHECK(server.surfaces==2);CHECK(server.roles==2 && server.overlays==2);
+        CHECK(events == (mouseEnabled ? std::vector<int>{0,1,2,4} : std::vector<int>{}));
 
         // Toggling setMouseEnabled hides when changed and recreates with the updated input region.
         surface.setMouseEnabled(mouseEnabled);
-        assert(surface.visible());
+        CHECK(surface.visible());
         surface.setMouseEnabled(!mouseEnabled);
-        assert(!surface.visible());
+        CHECK(!surface.visible());
         server.mouseEnabled = !mouseEnabled;
-        assert(wl_display_roundtrip(display) >= 0 && server.hidden == 2);
+        CHECK(wl_display_roundtrip(display) >= 0 && server.hidden == 2);
         surface.present(80, 40, 80 * 4, 9, pixels);
-        assert(wl_display_roundtrip(display) >= 0 && surface.visible() && server.frames == 3 && server.surfaces == 3);
+        CHECK(wl_display_roundtrip(display) >= 0 && surface.visible() && server.frames == 3 && server.surfaces == 3);
         surface.setMouseEnabled(mouseEnabled);
         server.mouseEnabled = mouseEnabled;
-        assert(wl_display_roundtrip(display) >= 0 && server.hidden == 3);
+        CHECK(wl_display_roundtrip(display) >= 0 && server.hidden == 3);
         surface.present(80, 40, 80 * 4, 9, pixels);
-        assert(wl_display_roundtrip(display) >= 0 && surface.visible() && server.frames == 4 && server.surfaces == 4);
+        CHECK(wl_display_roundtrip(display) >= 0 && surface.visible() && server.frames == 4 && server.surfaces == 4);
 
         // Buffer backpressure: 3 unreleased buffers queue/coalesce pending, replay on release, hide() clears pending.
         server.deferReleases = true;
         surface.present(80, 40, 80 * 4, 9, solidPixels(0xff111111));
         surface.present(80, 40, 80 * 4, 9, solidPixels(0xff222222));
         surface.present(80, 40, 80 * 4, 9, solidPixels(0xff333333));
-        assert(wl_display_roundtrip(display) >= 0 && server.frames == 7 && server.lastColor == 0xff333333);
+        CHECK(wl_display_roundtrip(display) >= 0 && server.frames == 7 && server.lastColor == 0xff333333);
         surface.present(80, 40, 80 * 4, 9, solidPixels(0xff444444));
         surface.present(80, 40, 80 * 4, 9, solidPixels(0xff555555));
-        assert(wl_display_roundtrip(display) >= 0 && server.frames == 7);
+        CHECK(wl_display_roundtrip(display) >= 0 && server.frames == 7);
         server.command('R');
-        assert(wl_display_roundtrip(display) >= 0 && wl_display_roundtrip(display) >= 0);
-        assert(server.frames == 8 && server.lastColor == 0xff555555);
+        CHECK(wl_display_roundtrip(display) >= 0 && wl_display_roundtrip(display) >= 0);
+        CHECK(server.frames == 8 && server.lastColor == 0xff555555);
         surface.present(80, 40, 80 * 4, 9, solidPixels(0xff666666));
-        assert(wl_display_roundtrip(display) >= 0 && server.frames == 8);
+        CHECK(wl_display_roundtrip(display) >= 0 && server.frames == 8);
         surface.hide();
-        assert(wl_display_roundtrip(display) >= 0 && !surface.visible() && server.hidden == 4);
+        CHECK(wl_display_roundtrip(display) >= 0 && !surface.visible() && server.hidden == 4);
         server.command('R');
-        assert(wl_display_roundtrip(display) >= 0 && wl_display_roundtrip(display) >= 0 && server.frames == 8);
+        CHECK(wl_display_roundtrip(display) >= 0 && wl_display_roundtrip(display) >= 0 && server.frames == 8);
         server.command('A');
-        assert(wl_display_roundtrip(display) >= 0 && wl_display_roundtrip(display) >= 0);
+        CHECK(wl_display_roundtrip(display) >= 0 && wl_display_roundtrip(display) >= 0);
         server.deferReleases = false;
 
-        // Removing a required global marks the surface unready and hides it.
+        // Removing and re-advertising wl_seat releases the old seat/pointer and rebinds cleanly.
         surface.present(80, 40, 80 * 4, 9, pixels);
-        assert(wl_display_roundtrip(display) >= 0 && surface.ready() && surface.visible() && server.frames == 9);
+        CHECK(wl_display_roundtrip(display) >= 0 && surface.ready() && surface.visible() && server.frames == 9);
+        strictInitialCoords = false;
+        server.command('S');
+        CHECK(wl_display_roundtrip(display) >= 0 && wl_display_roundtrip(display) >= 0 && wl_display_roundtrip(display) >= 0);
+        CHECK(server.seatReleases == 1 && server.pointerReleases == 1);
+        CHECK(server.seatBinds == 2 && server.pointerBinds == 2);
+        pointerEvents.clear();
+        server.command('M');
+        CHECK(wl_display_roundtrip(display) >= 0);
+        if (mouseEnabled) {
+            CHECK(pointerEvents.size() == 2);
+            CHECK(pointerEvents[0] == std::make_tuple(0, 15.0, 20.0));
+            CHECK(pointerEvents[1] == std::make_tuple(0, 30.0, 36.0));
+        } else {
+            CHECK(pointerEvents.empty());
+        }
+
+        // Removing a required global marks the surface unready and hides it.
         server.command('G');
-        assert(wl_display_roundtrip(display) >= 0 && wl_display_roundtrip(display) >= 0);
-        assert(!surface.ready() && !surface.visible() && server.hidden == 5);
+        CHECK(wl_display_roundtrip(display) >= 0 && wl_display_roundtrip(display) >= 0);
+        CHECK(!surface.ready() && !surface.visible() && server.hidden == 5);
         surface.present(80, 40, 80 * 4, 9, std::move(pixels));
-        assert(wl_display_roundtrip(display) >= 0 && server.frames == 9);
+        CHECK(wl_display_roundtrip(display) >= 0 && server.frames == 9);
     }
-    assert(wl_display_roundtrip(display) >= 0);
-    assert(server.pointerReleases == 1);
-    assert(server.seatReleases == 1);
+    CHECK(wl_display_roundtrip(display) >= 0);
+    CHECK(server.pointerReleases == 2);
+    CHECK(server.seatReleases == 2);
     wl_display_disconnect(display);
     thread.join();
 }

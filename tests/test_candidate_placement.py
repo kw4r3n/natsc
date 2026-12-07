@@ -281,6 +281,58 @@ class PanelControllerTests(unittest.TestCase):
         self.assertFalse(self.native.enabled)
         self.assertTrue(self.view.isVisible())
 
+    def test_out_of_bounds_resize_bypasses_move_timer(self):
+        self._show(x=1050, y=100, composing=False)
+        self.assertEqual((self.view.x(), self.view.y()), (1050, 124))
+        self.assertFalse(self.controller.move_timer.isActive())
+        self.view._w = 425
+        self.controller.place()
+        self.assertFalse(self.controller.move_timer.isActive())
+        self.assertEqual(self.view.x(), 1280 - 425)
+        self._show(x=200, y=600, composing=False)
+        self.controller.dispatch(':1.10', 'ResetAnchor', ())
+        self.controller.place()
+        self.assertEqual(self.view.y(), 624)
+        self.view._h = 260
+        self.controller.place()
+        self.assertFalse(self.controller.move_timer.isActive())
+        self.assertLessEqual(self.view.y() + self.view.height(), 800)
+
+    def test_native_bounds_uses_window_center_with_fallback(self):
+        import math
+        queries = []
+        def screen_bounds(x, y):
+            queries.append((x, y))
+            return (1280, 0, 1920, 1080) if x >= 1280 else (0, 0, 1280, 800)
+        self.controller.screen_bounds = screen_bounds
+        self._show(x=100, y=100, composing=False)
+        self.controller.dispatch(':1.10', 'Native', (True,))
+        self.controller.dispatch(':1.20', 'ActiveWindow', ('{"id": "w1", "x": 1272, "y": 10, "width": 1000, "height": 800}',))
+        self.assertIn((1772.0, 410.0), queries)
+        self.assertEqual(self.model.height_limit, 1056)
+        self.assertEqual(self.model.width_limit, math.floor((1920 - 24) / self.model.scale))
+
+        queries.clear()
+        def fallback_bounds(x, y):
+            queries.append((x, y))
+            return None if (x, y) == (510.0, 320.0) else (0, 0, 1000, 700)
+        self.controller.screen_bounds = fallback_bounds
+        self.controller.dispatch(':1.20', 'ActiveWindow', ('{"id": "w2", "x": 10, "y": 20, "width": 1000, "height": 600}',))
+        self.assertEqual(queries, [(510.0, 320.0), (10, 20)])
+        self.assertEqual(self.model.height_limit, 676)
+
+    def test_panel_model_action_targets_fcitx_owner_and_handles_dbus_errors(self):
+        from gi.repository import GLib
+        bus = Mock()
+        model = PanelModel(bus)
+        controller = PanelController(model, _FakeView(), _FakeNative(), screen_bounds=lambda *_: self.bounds, on_anchor_ready=lambda: None)
+        controller.fcitx_owner = ':1.77'
+        model.update(['a', 'b'], ['1', '2'], ['', ''], 0, False, True, 'r', '', '', 5)
+        model.choose(1)
+        self.assertEqual(bus.emit_signal.call_args.args[0], ':1.77')
+        bus.emit_signal.side_effect = GLib.Error('disconnected')
+        model.page(1)
+
 
 if __name__ == '__main__':
     unittest.main()

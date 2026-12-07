@@ -69,7 +69,7 @@ class OffscreenScene(QObject):
             return
         if kind == 4:
             event = QWheelEvent(self.pointer_position, self.pointer_position,
-                QPoint(round(-x), round(-y)), QPoint(round(-x * 12), round(-y * 12)),
+                QPoint(0, 0), QPoint(round(-x * 12), round(-y * 12)),
                 Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier, Qt.ScrollPhase.NoScrollPhase, False)
             QCoreApplication.sendEvent(self.window, event)
             return
@@ -95,6 +95,29 @@ class OffscreenScene(QObject):
     def close(self):
         self.enabled = False
         self.timer.stop()
+        for signal in (self.model.changed, self.control.renderRequested, self.control.sceneChanged):
+            try:
+                signal.disconnect(self.schedule)
+            except RuntimeError:
+                pass
+        if self.root is not None:
+            for signal in (self.root.widthChanged, self.root.heightChanged):
+                try:
+                    signal.disconnect(self.schedule)
+                except RuntimeError:
+                    pass
+            self.root.setParentItem(None)
+            self.root.deleteLater()
+            self.root = None
         self.control.invalidate()
-        self.root.setParentItem(None)
-        self.window.setRenderTarget(QQuickRenderTarget())
+        if self.window is not None:
+            self.window.setRenderTarget(QQuickRenderTarget())
+            self.window.deleteLater()
+            self.window = None
+        if self.component is not None:
+            self.component.deleteLater()
+            self.component = None
+        if self.engine is not None:
+            self.engine.deleteLater()
+            self.engine = None
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)

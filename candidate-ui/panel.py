@@ -8,7 +8,10 @@ import signal
 import tempfile
 
 from gi.repository import Gio, GLib
-from appearance import read_scale, read_candidate_width, read_description_width, read_move_delay, japanese_ui
+from appearance import (
+    config_stamp, read_appearance, read_scale, read_candidate_width,
+    read_description_width, read_move_delay, japanese_ui,
+)
 from offscreen_scene import OffscreenScene
 from PySide6.QtCore import QObject, Property, Signal, Slot, QTimer, QUrl, Qt, QPoint
 from PySide6.QtGui import QGuiApplication, QFontMetrics
@@ -94,9 +97,10 @@ class PanelModel(QObject):
     updated = Signal()
     scrollDescriptionRequested = Signal(int)
 
-    def __init__(self, bus):
+    def __init__(self, bus, destination=None):
         super().__init__()
         self.bus = bus
+        self.destination = destination
         self.japanese = japanese_ui()
         self.words, self.numbers, self.notes = [], [], []
         self.cursor = -1
@@ -166,8 +170,12 @@ class PanelModel(QObject):
 
     def action(self, name, value):
         if self.shown:
-            self.bus.emit_signal(None, PATH, SERVICE, name, GLib.Variant('(iu)', (value, self.revision)))
-            self.bus.flush_sync(None)
+            dest = self.destination() if callable(self.destination) else self.destination
+            try:
+                self.bus.emit_signal(dest or None, PATH, SERVICE, name, GLib.Variant('(iu)', (value, self.revision)))
+                self.bus.flush_sync(None)
+            except (GLib.Error, OSError):
+                pass
 
     @Slot(int)
     def choose(self, index):
@@ -206,6 +214,8 @@ class PanelController:
     def __init__(self, model, view, native, *, screen_bounds=None, set_available=lambda _ready: None,
                  move_delay=None, on_anchor_ready=lambda: print('KWin cursor anchor ready', flush=True)):
         self.model = model
+        if getattr(self.model, 'destination', None) is None:
+            self.model.destination = lambda: self.fcitx_owner or None
         self.view = view
         self.native = native
         self.screen_bounds = screen_bounds or _default_screen_bounds
@@ -249,7 +259,11 @@ class PanelController:
             self.move_timer.stop()
             self.view.hide()
             if self.geometry:
-                area = self.screen_bounds(self.geometry['x'], self.geometry['y'])
+                gx, gy = self.geometry['x'], self.geometry['y']
+                gw, gh = self.geometry['width'], self.geometry['height']
+                area = self.screen_bounds(gx + gw / 2, gy + gh / 2)
+                if area is None:
+                    area = self.screen_bounds(gx, gy)
                 if area is not None:
                     _, _, bw, bh = area
                     self.model.set_height_limit(min(2048, max(100, bh - 24)))
@@ -288,7 +302,13 @@ class PanelController:
         initial_position = self.pending_position is None
         self.pending_position = (px, py)
         overlaps_preedit = self.composing and self.view.y() < y + height + 4 and self.view.y() + self.view.height() > y - 4
-        if initial_position or not self.view.isVisible() or self.move_timer.interval() == 0 or overlaps_preedit:
+        out_of_bounds = (
+            self.view.x() < bx
+            or self.view.y() < by
+            or self.view.x() + self.view.width() > bx + bw
+            or self.view.y() + self.view.height() > by + bh
+        )
+        if initial_position or not self.view.isVisible() or self.move_timer.interval() == 0 or overlaps_preedit or out_of_bounds:
             self.move_timer.stop()
             self.view.setPosition(px, py)
         elif (px, py) == (self.view.x(), self.view.y()):
@@ -401,6 +421,7 @@ def main():
         except GLib.Error:
             return ''
 
+    last_ui_stamp, last_cand_stamp = config_stamp()
     model = PanelModel(bus)
     view = QQuickView()
     view.setTitle('Natsc candidate panel')
@@ -430,14 +451,56 @@ def main():
     def present_native(image, revision):
         if not controller.fcitx_owner:
             return
+        try:
+            bus.send_message(frame_message(controller.fcitx_owner, image, revision), Gio.DBusSendMessageFlags.NONE)
+            bus.flush_sync(None)
+        except (GLib.Error, OSError):
+            return
         controller.native_frames_sent += 1
-        bus.send_message(frame_message(controller.fcitx_owner, image, revision), Gio.DBusSendMessageFlags.NONE)
-        bus.flush_sync(None)
 
     native = OffscreenScene(model, present_native)
-    controller = PanelController(model, view, native, set_available=set_available)
+    script_name = 'natsc-candidate-panel'
+    temporary = None
+    anchor_attempts = 0
+    anchor_timer = QTimer()
+    anchor_timer.setSingleShot(True)
+
+    def on_anchor_ready():
+        anchor_timer.stop()
+        print('KWin cursor anchor ready', flush=True)
+
+    controller = PanelController(model, view, native, set_available=set_available, on_anchor_ready=on_anchor_ready)
+
+    def load_kwin_anchor():
+        nonlocal temporary, anchor_attempts
+        if not wayland or not controller.kwin_owner or controller.anchor_ready:
+            return
+        anchor_attempts += 1
+        try:
+            if temporary is None:
+                temporary = tempfile.TemporaryDirectory(prefix='natsc-anchor-')
+            script = Path(temporary.name) / 'anchor.js'
+            script.write_text(Path(__file__).with_name('anchor.js').read_text().replace('__DESTINATION__', bus.get_unique_name()))
+            try:
+                call('org.kde.KWin', '/Scripting', 'org.kde.kwin.Scripting', 'unloadScript', '(s)', (script_name,))
+            except GLib.Error:
+                pass
+            script_id = call('org.kde.KWin', '/Scripting', 'org.kde.kwin.Scripting', 'loadScript',
+                             '(ss)', (str(script), script_name)).unpack()[0]
+            if script_id < 0:
+                raise RuntimeError('Could not load KWin cursor anchor')
+            call('org.kde.KWin', f'/Scripting/Script{script_id}', 'org.kde.kwin.Script', 'run', '()', ())
+        except (GLib.Error, OSError, RuntimeError):
+            if anchor_attempts < 5 and controller.kwin_owner and not controller.anchor_ready:
+                anchor_timer.start(1000)
+            return
+        if anchor_attempts < 3 and controller.kwin_owner and not controller.anchor_ready:
+            anchor_timer.start(3000)
+
+    anchor_timer.timeout.connect(load_kwin_anchor)
 
     def name_changed(connection, sender, path, interface, name, parameters, data):
+        nonlocal anchor_attempts
         service, old, new = parameters.unpack()
         if service == 'org.fcitx.Fcitx5':
             controller.fcitx_owner = new
@@ -447,7 +510,19 @@ def main():
         elif service == 'org.kde.KWin':
             controller.kwin_owner = new
             if wayland:
-                app.exit(1)
+                anchor_timer.stop()
+                controller.anchor_ready = False
+                controller.geometry = None
+                controller.reset_anchor()
+                try:
+                    set_available(False)
+                except (GLib.Error, OSError):
+                    pass
+                model.hide()
+                view.hide()
+                if new:
+                    anchor_attempts = 0
+                    anchor_timer.start(0)
 
     bus.signal_subscribe('org.freedesktop.DBus', 'org.freedesktop.DBus', 'NameOwnerChanged',
                          '/org/freedesktop/DBus', None, Gio.DBusSignalFlags.NONE, name_changed, None)
@@ -457,10 +532,13 @@ def main():
     def report_description_state():
         root = native.root if native.enabled else view.rootObject()
         visible = model.shown and (native.enabled or view.isVisible())
-        scrollable = bool(visible and root.property('descriptionScrollable'))
+        scrollable = bool(visible and root is not None and root.property('descriptionScrollable'))
         if controller.fcitx_owner:
-            bus.emit_signal(controller.fcitx_owner, PATH, SERVICE, 'DescriptionState',
-                            GLib.Variant('(bu)', (scrollable, model.revision)))
+            try:
+                bus.emit_signal(controller.fcitx_owner, PATH, SERVICE, 'DescriptionState',
+                                GLib.Variant('(bu)', (scrollable, model.revision)))
+            except (GLib.Error, OSError):
+                pass
 
     # Both scenes exist; only the currently displayed scene advertises capability.
     for root in (native.root, view.rootObject()):
@@ -486,8 +564,6 @@ def main():
     view.widthChanged.connect(controller.place)
     view.heightChanged.connect(controller.place)
     registration = bus.register_object(PATH, Gio.DBusNodeInfo.new_for_xml(XML).interfaces[0], method, None, None)
-    script_name = 'natsc-candidate-panel'
-    temporary = None
     try:
         # One owner; never replace an existing instance or another panel.
         result = call('org.freedesktop.DBus', '/org/freedesktop/DBus', 'org.freedesktop.DBus',
@@ -495,19 +571,9 @@ def main():
         if result != 1:
             raise RuntimeError('Natsc candidate panel is already running')
         if wayland:
-            if not controller.kwin_owner:
-                raise RuntimeError('Wayland trial requires KDE KWin for relative cursor placement')
-            temporary = tempfile.TemporaryDirectory(prefix='natsc-anchor-')
-            script = Path(temporary.name) / 'anchor.js'
-            script.write_text(Path(__file__).with_name('anchor.js').read_text().replace('__DESTINATION__', bus.get_unique_name()))
-            call('org.kde.KWin', '/Scripting', 'org.kde.kwin.Scripting', 'unloadScript', '(s)', (script_name,))
-            script_id = call('org.kde.KWin', '/Scripting', 'org.kde.kwin.Scripting', 'loadScript',
-                             '(ss)', (str(script), script_name)).unpack()[0]
-            if script_id < 0:
-                raise RuntimeError('Could not load KWin cursor anchor')
-            call('org.kde.KWin', f'/Scripting/Script{script_id}', 'org.kde.kwin.Script', 'run', '()', ())
-
-        if not wayland:
+            if controller.kwin_owner:
+                load_kwin_anchor()
+        else:
             set_available(True)
         timer = QTimer()
         def dispatch():
@@ -520,31 +586,35 @@ def main():
         timer.start(5)
         appearance_timer = QTimer()
         def refresh_appearance():
-            japanese = japanese_ui()
-            if japanese != model.japanese:
-                model.japanese = japanese
-                model.changed.emit()
-            controller.set_move_delay(read_move_delay())
-            scale = read_scale()
-            candidate_width = read_candidate_width()
-            description_width = read_description_width()
-            if scale != model.scale or candidate_width != model.candidate_width or description_width != model.description_width:
-                model.scale = scale
-                model.candidate_width = candidate_width
-                model.description_width = description_width
-                model.update_dimensions()
-                model.changed.emit()
-                controller.place()
+            nonlocal last_ui_stamp, last_cand_stamp
+            ui_stamp, cand_stamp = config_stamp()
+            if ui_stamp != last_ui_stamp:
+                last_ui_stamp = ui_stamp
+                japanese = japanese_ui()
+                if japanese != model.japanese:
+                    model.japanese = japanese
+                    model.changed.emit()
+            if cand_stamp != last_cand_stamp:
+                last_cand_stamp = cand_stamp
+                scale, candidate_width, description_width, move_delay = read_appearance()
+                controller.set_move_delay(move_delay)
+                if scale != model.scale or candidate_width != model.candidate_width or description_width != model.description_width:
+                    model.scale = scale
+                    model.candidate_width = candidate_width
+                    model.description_width = description_width
+                    model.update_dimensions()
+                    model.changed.emit()
+                    controller.pending_position = None
+                    controller.place()
         appearance_timer.timeout.connect(refresh_appearance)
         appearance_timer.start(1000)
         for signum in (signal.SIGINT, signal.SIGTERM):
             signal.signal(signum, lambda *_: app.quit())
-        if temporary:
-            QTimer.singleShot(3000, lambda: None if controller.anchor_ready else app.exit(1))
         print('Natsc Qt Quick panel ready', flush=True)
         if app.exec():
             raise RuntimeError('KWin cursor anchor unavailable; Classic UI remains available')
     finally:
+        anchor_timer.stop()
         controller.reset_anchor()
         native.close()
         view.hide()
@@ -552,12 +622,21 @@ def main():
         if temporary:
             try:
                 call('org.kde.KWin', '/Scripting', 'org.kde.kwin.Scripting', 'unloadScript', '(s)', (script_name,))
-            except GLib.Error:
+            except (GLib.Error, OSError):
                 pass
             temporary.cleanup()
-        set_available(False)
-        call('org.freedesktop.DBus', '/org/freedesktop/DBus', 'org.freedesktop.DBus', 'ReleaseName', '(s)', (SERVICE + '.Instance',))
-        bus.unregister_object(registration)
+        try:
+            set_available(False)
+        except (GLib.Error, OSError):
+            pass
+        try:
+            call('org.freedesktop.DBus', '/org/freedesktop/DBus', 'org.freedesktop.DBus', 'ReleaseName', '(s)', (SERVICE + '.Instance',))
+        except (GLib.Error, OSError):
+            pass
+        try:
+            bus.unregister_object(registration)
+        except (GLib.Error, OSError):
+            pass
         view.setSource(QUrl())
 
 

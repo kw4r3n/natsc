@@ -16,13 +16,8 @@ struct WaylandSurface::State {
     struct Buffer {
         State *owner;
         wl_buffer *proxy = nullptr;
-        void *data = MAP_FAILED;
-        size_t size = 0;
-        int fd = -1;
         ~Buffer() {
             if (proxy) wl_buffer_destroy(proxy);
-            if (data != MAP_FAILED) munmap(data, size);
-            if (fd >= 0) close(fd);
         }
     };
     wl_display *display;
@@ -34,10 +29,10 @@ struct WaylandSurface::State {
     zwp_input_panel_surface_v1 *panelSurface = nullptr;
     wl_seat *seat = nullptr;
     wl_pointer *pointer = nullptr;
-    uint32_t compositorName = 0, shmName = 0, panelName = 0;
+    uint32_t compositorName = 0, shmName = 0, panelName = 0, seatName = 0;
     uint32_t revision = 0;
     bool mouseEnabled;
-    bool entered = false, shown = false, globalsValid = true;
+    bool entered = false, shown = false, globalsValid = true, motionPending = false;
     double pointerX = 0, pointerY = 0;
     Pointer onPointer;
     std::vector<std::unique_ptr<Buffer>> buffers;
@@ -88,17 +83,32 @@ struct WaylandSurface::State {
             s.panelName = name;
             s.panel = static_cast<zwp_input_panel_v1 *>(wl_registry_bind(registry, name, &zwp_input_panel_v1_interface, 1));
         } else if (!std::strcmp(interface, "wl_seat") && !s.seat) {
+            s.seatName = name;
             s.seat = static_cast<wl_seat *>(wl_registry_bind(registry, name, &wl_seat_interface, std::min(version, 5u)));
-            static const wl_seat_listener listener = {capabilities, seatName};
+            static const wl_seat_listener listener = {capabilities, onSeatName};
             wl_seat_add_listener(s.seat, &listener, &s);
         }
     }
     static void shmFormat(void *, wl_shm *, uint32_t) {}
     static void removed(void *data, wl_registry *, uint32_t name) {
         auto &s = *static_cast<State *>(data);
-        if (name == s.compositorName || name == s.shmName || name == s.panelName) { s.globalsValid = false; s.hide(); }
+        if (name == s.compositorName || name == s.shmName || name == s.panelName) {
+            s.globalsValid = false;
+            s.hide();
+        } else if (s.seat && name == s.seatName) {
+            if (s.pointer) {
+                if (s.entered && s.shown) s.onPointer(3, 0, 0, s.revision);
+                releasePointer(s.pointer);
+                s.pointer = nullptr;
+            }
+            releaseSeat(s.seat);
+            s.seat = nullptr;
+            s.seatName = 0;
+            s.entered = false;
+            s.motionPending = false;
+        }
     }
-    static void seatName(void *, wl_seat *, const char *) {}
+    static void onSeatName(void *, wl_seat *, const char *) {}
     static void capabilities(void *data, wl_seat *seat, uint32_t capabilities) {
         auto &s = *static_cast<State *>(data);
         if ((capabilities & WL_SEAT_CAPABILITY_POINTER) && !s.pointer) {
@@ -112,39 +122,58 @@ struct WaylandSurface::State {
             }();
             wl_pointer_add_listener(s.pointer, &listener, &s);
         } else if (!(capabilities & WL_SEAT_CAPABILITY_POINTER) && s.pointer) {
-            releasePointer(s.pointer); s.pointer = nullptr; s.entered = false;
+            if (s.entered && s.shown) s.onPointer(3, 0, 0, s.revision);
+            releasePointer(s.pointer); s.pointer = nullptr; s.entered = false; s.motionPending = false;
         }
     }
     static void enter(void *data, wl_pointer *, uint32_t, wl_surface *surface, wl_fixed_t x, wl_fixed_t y) {
         auto &s = *static_cast<State *>(data);
-        s.entered = surface && surface == s.surface;
+        s.entered = s.mouseEnabled && surface && surface == s.surface;
+        s.motionPending = false;
         if (s.entered) s.move(x, y);
     }
     static void leave(void *data, wl_pointer *, uint32_t, wl_surface *) {
         auto &s = *static_cast<State *>(data);
+        s.motionPending = false;
         if (s.entered && s.shown) s.onPointer(3, 0, 0, s.revision);
         s.entered = false;
     }
-    static void motion(void *data, wl_pointer *, uint32_t, wl_fixed_t x, wl_fixed_t y) {
+    static void motion(void *data, wl_pointer *pointer, uint32_t, wl_fixed_t x, wl_fixed_t y) {
         auto &s = *static_cast<State *>(data);
-        if (s.entered) s.move(x, y);
+        if (!s.entered) return;
+        s.pointerX = wl_fixed_to_double(x);
+        s.pointerY = wl_fixed_to_double(y);
+        if (wl_pointer_get_version(pointer) >= WL_POINTER_FRAME_SINCE_VERSION)
+            s.motionPending = true;
+        else if (s.shown)
+            s.onPointer(0, s.pointerX, s.pointerY, s.revision);
     }
     void move(wl_fixed_t x, wl_fixed_t y) {
         pointerX = wl_fixed_to_double(x); pointerY = wl_fixed_to_double(y);
         if (shown) onPointer(0, pointerX, pointerY, revision);
     }
+    void flushMotion() {
+        if (motionPending) {
+            motionPending = false;
+            if (entered && shown) onPointer(0, pointerX, pointerY, revision);
+        }
+    }
     static void button(void *data, wl_pointer *, uint32_t, uint32_t, uint32_t button, uint32_t state) {
         auto &s = *static_cast<State *>(data);
+        s.flushMotion();
         if (s.entered && s.shown && button == 0x110)
             s.onPointer(state == WL_POINTER_BUTTON_STATE_PRESSED ? 1 : 2, s.pointerX, s.pointerY, s.revision);
     }
     static void axis(void *data, wl_pointer *, uint32_t, uint32_t axis, wl_fixed_t value) {
         auto &s = *static_cast<State *>(data);
+        s.flushMotion();
         if (s.entered && s.shown)
             s.onPointer(4, axis == WL_POINTER_AXIS_HORIZONTAL_SCROLL ? wl_fixed_to_double(value) : 0,
                         axis == WL_POINTER_AXIS_VERTICAL_SCROLL ? wl_fixed_to_double(value) : 0, s.revision);
     }
-    static void frame(void *, wl_pointer *) {}
+    static void frame(void *data, wl_pointer *) {
+        static_cast<State *>(data)->flushMotion();
+    }
     static void axisSource(void *, wl_pointer *, uint32_t) {}
     static void axisStop(void *, wl_pointer *, uint32_t, uint32_t) {}
     static void axisDiscrete(void *, wl_pointer *, uint32_t, int32_t) {}
@@ -153,28 +182,46 @@ struct WaylandSurface::State {
         if (!ready()) return;
         // Keep at most three compositor-owned frames and one newest pending frame.
         if (buffers.size() >= 3) { pending = std::move(image); return; }
-        if (!surface) {
-            surface = wl_compositor_create_surface(compositor);
-            // Stock ClassicUI cannot handle foreign surfaces on its connection.
-            if (!mouseEnabled) {
-                auto *inputRegion = wl_compositor_create_region(compositor);
-                wl_surface_set_input_region(surface, inputRegion);
-                wl_region_destroy(inputRegion);
-            }
-            panelSurface = zwp_input_panel_v1_get_input_panel_surface(panel, surface);
-            zwp_input_panel_surface_v1_set_overlay_panel(panelSurface);
+        const size_t size = image.pixels.size();
+        int fd = memfd_create("natsc-candidate-frame", MFD_CLOEXEC);
+        if (fd < 0) return;
+        if (ftruncate(fd, static_cast<off_t>(size)) < 0) {
+            close(fd);
+            return;
         }
+        void *data = mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+        if (data == MAP_FAILED) {
+            close(fd);
+            return;
+        }
+        std::memcpy(data, image.pixels.data(), size);
+        auto *pool = wl_shm_create_pool(shm, fd, static_cast<int32_t>(size));
+        munmap(data, size);
+        close(fd);
+        if (!pool) return;
         auto buffer = std::make_unique<Buffer>();
         buffer->owner = this;
-        buffer->size = image.pixels.size();
-        buffer->fd = memfd_create("natsc-candidate-frame", MFD_CLOEXEC);
-        if (buffer->fd < 0 || ftruncate(buffer->fd, buffer->size) < 0) return;
-        buffer->data = mmap(nullptr, buffer->size, PROT_READ | PROT_WRITE, MAP_SHARED, buffer->fd, 0);
-        if (buffer->data == MAP_FAILED) return;
-        std::memcpy(buffer->data, image.pixels.data(), buffer->size);
-        auto *pool = wl_shm_create_pool(shm, buffer->fd, static_cast<int32_t>(buffer->size));
         buffer->proxy = wl_shm_pool_create_buffer(pool, 0, image.width, image.height, image.stride, WL_SHM_FORMAT_ARGB8888);
         wl_shm_pool_destroy(pool);
+        if (!buffer->proxy) return;
+        if (!surface) {
+            surface = wl_compositor_create_surface(compositor);
+            if (!surface) return;
+            // Stock ClassicUI cannot handle foreign surfaces on its connection.
+            if (!mouseEnabled) {
+                if (auto *inputRegion = wl_compositor_create_region(compositor)) {
+                    wl_surface_set_input_region(surface, inputRegion);
+                    wl_region_destroy(inputRegion);
+                }
+            }
+            panelSurface = zwp_input_panel_v1_get_input_panel_surface(panel, surface);
+            if (!panelSurface) {
+                wl_surface_destroy(surface);
+                surface = nullptr;
+                return;
+            }
+            zwp_input_panel_surface_v1_set_overlay_panel(panelSurface);
+        }
         static const wl_buffer_listener listener = {released};
         wl_buffer_add_listener(buffer->proxy, &listener, buffer.get());
         revision = image.revision;
@@ -196,6 +243,7 @@ struct WaylandSurface::State {
     }
     void hide() {
         shown = false;
+        motionPending = false;
         pending = {};
         if (surface) {
             wl_surface_attach(surface, nullptr, 0, 0);

@@ -23,6 +23,21 @@ def _config_root():
     return configured if configured.is_absolute() else Path.home() / '.config'
 
 
+def _file_stamp(path):
+    try:
+        st = os.stat(path)
+        return (st.st_mtime_ns, st.st_size, st.st_ino)
+    except OSError:
+        return None
+
+
+def config_stamp():
+    root = _config_root()
+    ui_path = root / 'natsc/ui.ini'
+    cand_path = root / 'natsc/candidate-ui.ini'
+    return ((str(ui_path), _file_stamp(ui_path)), (str(cand_path), _file_stamp(cand_path)))
+
+
 def settings():
     return QSettings(str(_config_root() / 'natsc/candidate-ui.ini'), QSettings.Format.IniFormat)
 
@@ -34,36 +49,46 @@ def japanese_ui():
         and QLocale.system().language() == QLocale.Language.Japanese)
 
 
-def read_scale():
+def read_scale(config=None):
     try:
-        value = float(settings().value('Appearance/Scale', DEFAULT_SCALE))
+        value = float((config or settings()).value('Appearance/Scale', DEFAULT_SCALE))
         return max(MIN_SCALE, min(MAX_SCALE, value)) if math.isfinite(value) else DEFAULT_SCALE
     except (ValueError, TypeError):
         return DEFAULT_SCALE
 
 
-def read_candidate_width():
+def read_candidate_width(config=None):
     try:
-        value = float(settings().value('Appearance/CandidateWidth', DEFAULT_CANDIDATE_WIDTH))
+        value = float((config or settings()).value('Appearance/CandidateWidth', DEFAULT_CANDIDATE_WIDTH))
         return round(max(MIN_CANDIDATE_WIDTH, min(MAX_CANDIDATE_WIDTH, value))) if math.isfinite(value) else DEFAULT_CANDIDATE_WIDTH
     except (ValueError, TypeError):
         return DEFAULT_CANDIDATE_WIDTH
 
 
-def read_description_width():
+def read_description_width(config=None):
     try:
-        value = float(settings().value('Appearance/DescriptionWidth', DEFAULT_DESCRIPTION_WIDTH))
+        value = float((config or settings()).value('Appearance/DescriptionWidth', DEFAULT_DESCRIPTION_WIDTH))
         return round(max(MIN_DESCRIPTION_WIDTH, min(MAX_DESCRIPTION_WIDTH, value))) if math.isfinite(value) else DEFAULT_DESCRIPTION_WIDTH
     except (ValueError, TypeError):
         return DEFAULT_DESCRIPTION_WIDTH
 
 
-def read_move_delay():
+def read_move_delay(config=None):
     try:
-        value = float(settings().value('Appearance/MoveDelayMs', DEFAULT_MOVE_DELAY))
+        value = float((config or settings()).value('Appearance/MoveDelayMs', DEFAULT_MOVE_DELAY))
         return round(max(MIN_MOVE_DELAY, min(MAX_MOVE_DELAY, value))) if math.isfinite(value) else DEFAULT_MOVE_DELAY
     except (ValueError, TypeError):
         return DEFAULT_MOVE_DELAY
+
+
+def read_appearance():
+    config = settings()
+    return (
+        read_scale(config),
+        read_candidate_width(config),
+        read_description_width(config),
+        read_move_delay(config),
+    )
 
 
 def save_appearance(scale, candidate_width, description_width=None, move_delay=None):
