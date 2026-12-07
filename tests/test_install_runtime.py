@@ -1,6 +1,5 @@
 import hashlib
 import importlib.util
-import importlib.util
 import os
 from pathlib import Path
 import shutil
@@ -40,11 +39,19 @@ class InstallRuntimeTests(unittest.TestCase):
                 destination.write_bytes(b"model")
             else:
                 destination.write_text(
-                    f"#!{sys.executable}\nimport os,socket,sys,time\nfrom pathlib import Path\n"
+                    f"#!{sys.executable}\nimport http.server, os, sys, threading, time\nfrom pathlib import Path\n"
                     "if '--port' in sys.argv:\n"
-                    "    server = socket.socket()\n"
-                    "    server.bind(('127.0.0.1', int(sys.argv[sys.argv.index('--port') + 1])))\n"
-                    "    server.listen(1)\n"
+                    "    port = int(sys.argv[sys.argv.index('--port') + 1])\n"
+                    "    key = Path(sys.argv[sys.argv.index('--api-key-file') + 1]).read_text().strip()\n"
+                    "    class H(http.server.BaseHTTPRequestHandler):\n"
+                    "        def do_GET(self):\n"
+                    "            if self.path == '/health' and self.headers.get('Authorization') == f'Bearer {key}':\n"
+                    "                self.send_response(200); self.end_headers(); self.wfile.write(b'{\"status\":\"ok\"}')\n"
+                    "            else:\n"
+                    "                self.send_response(401); self.end_headers()\n"
+                    "        def log_message(self, *a): pass\n"
+                    "    srv = http.server.HTTPServer(('127.0.0.1', port), H)\n"
+                    "    threading.Thread(target=srv.serve_forever, daemon=True).start()\n"
                     "Path(os.environ['NATSC_TEST_PIDS'], Path(__file__).name+'.pid').write_text(str(os.getpid()))\n"
                     "while True: time.sleep(.1)\n")
                 destination.chmod(0o700)
@@ -57,6 +64,7 @@ class InstallRuntimeTests(unittest.TestCase):
         runtime, unit = installer.install(self.data, self.config)
         self.assertNotIn(str(self.source), unit.read_text())
         self.assertNotIn("WorkingDirectory", unit.read_text())
+        self.assertIn(sys.executable, unit.read_text())
         self.assertIn('\\"quote\\" %%n $$HOME', unit.read_text())
         for name in installer.FILES.values():
             self.assertTrue((runtime / name).is_file())
@@ -78,11 +86,11 @@ class InstallRuntimeTests(unittest.TestCase):
         try:
             deadline = time.monotonic() + 5
             files = [markers / (name + ".pid") for name in ("llama-server", "natsc_scorer")]
-            while not all(path.exists() for path in files):
+            while not all(path.exists() and path.read_text().strip() for path in files):
                 if process.poll() is not None or time.monotonic() >= deadline:
                     self.fail("installed workers did not start after source removal")
                 time.sleep(.02)
-            pids = [int(path.read_text()) for path in files]
+            pids = [int(path.read_text().strip()) for path in files]
             process.send_signal(signal.SIGTERM)
             _, error = process.communicate(timeout=5)
             self.assertEqual(process.returncode, 0, error)

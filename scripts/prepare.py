@@ -84,17 +84,17 @@ def compute_fingerprint(root=None):
 def is_stale(root=None):
     base = ROOT if root is None else root
     stamp = base / "build/prepared.sha256"
-    return stamp.exists() and stamp.read_text().strip() != compute_fingerprint(base)
+    return stamp.exists() and stamp.read_text(encoding="utf-8").strip() != compute_fingerprint(base)
 
 
 def prepare(refresh=False):
     refresh = refresh or os.environ.get("NATSC_REFRESH_BUILD") == "1"
-    lock = json.loads((ROOT / "upstream.json").read_text())
+    lock = json.loads((ROOT / "upstream.json").read_text(encoding="utf-8"))
     fingerprint = compute_fingerprint(ROOT)
     build = ROOT / "build"
     stamp = build / "prepared.sha256"
     if stamp.exists():
-        if stamp.read_text().strip() != fingerprint:
+        if stamp.read_text(encoding="utf-8").strip() != fingerprint:
             if not refresh:
                 raise RuntimeError(
                     "Preparation inputs changed; move build/ aside and prepare again (or run with --refresh)."
@@ -107,7 +107,7 @@ def prepare(refresh=False):
                     existing.rename(archive / name)
             stamp.unlink(missing_ok=True)
             print(f"Archived previous prepared sources: {archive}")
-        else:
+        elif all((build / name).is_dir() for name in lock):
             print(build / "mozkey/src")
             return
     build.mkdir(exist_ok=True)
@@ -144,26 +144,30 @@ def prepare(refresh=False):
             for catalog in catalogs:
                 run(lrelease, "-nounfinished", str(catalog), "-qm", str(catalog.with_suffix(".qm")))
         pending_stamp = staging / "prepared.sha256"
-        pending_stamp.write_text(fingerprint + "\n")
+        pending_stamp.write_text(fingerprint + "\n", encoding="utf-8")
         published = []
         try:
             for name in lock:
                 dest = build / name
-                if dest.exists():
+                had_previous = dest.exists()
+                if had_previous:
                     check_source(dest, lock[name]["commit"])
+                published.append((name, had_previous))
+                if had_previous:
                     dest.rename(staging / (name + ".previous"))
-                published.append(name)
                 (staging / name).rename(dest)
             pending_stamp.replace(stamp)
         except BaseException:
             stamp.unlink(missing_ok=True)
             errors = []
-            for name in reversed(published):
+            for name, had_previous in reversed(published):
                 try:
                     dest = build / name
+                    previous = staging / (name + ".previous")
+                    if had_previous and not previous.exists():
+                        continue
                     if dest.exists():
                         shutil.rmtree(dest)
-                    previous = staging / (name + ".previous")
                     if previous.exists():
                         previous.rename(dest)
                 except OSError as error:

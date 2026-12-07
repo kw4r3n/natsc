@@ -267,11 +267,26 @@ def package_bundle(
     git_sha="",
     include_candidate_ui=True,
     include_latin=True,
+    allow_native=False,
 ):
     """Create a distributable natsc-<target>.tar.gz archive from a built workspace."""
     src_root = Path(source_root).resolve()
     out_file = Path(output_path).resolve()
     out_file.parent.mkdir(parents=True, exist_ok=True)
+
+    cmake_cache = src_root / "build/runtime/CMakeCache.txt"
+    if not allow_native and cmake_cache.is_file():
+        cache_lines = cmake_cache.read_text(encoding="utf-8", errors="replace").splitlines()
+        native_line = next(
+            (line.strip() for line in cache_lines if line.strip().startswith("GGML_NATIVE:")),
+            None,
+        )
+        if native_line != "GGML_NATIVE:BOOL=OFF":
+            raise RuntimeError(
+                f"Refusing to package runtime without GGML_NATIVE:BOOL=OFF "
+                f"({cmake_cache}: {native_line or 'missing'}). "
+                "Rebuild with `GGML_NATIVE=OFF make runtime` or pass `--allow-native` to override."
+            )
 
     entries = []
     components = ["core"]
@@ -301,17 +316,22 @@ def package_bundle(
     if include_latin:
         latin_so = src_root / "build/lexical/addon/natsclatin.so"
         latin_share = src_root / "build/lexical/share/fcitx5/natsc-latin"
-        if latin_so.is_file() and latin_share.is_dir():
-            entries.append((latin_so, "build/lexical/addon/natsclatin.so", 0o755))
-            for path in sorted(latin_share.iterdir()):
-                if path.is_file():
-                    entries.append((path, path.relative_to(src_root).as_posix(), 0o644))
-            for rel in LATIN_DATA_FILES:
-                src = src_root / rel
-                if not src.is_file():
-                    raise RuntimeError(f"Missing latin data file: {src}")
-                entries.append((src, rel, 0o644))
-            components.append("latin")
+        if not latin_so.is_file():
+            raise RuntimeError(f"Missing latin build artifact: {latin_so}")
+        if not latin_share.is_dir():
+            raise RuntimeError(f"Missing latin data directory: {latin_share}")
+        latin_share_files = [path for path in sorted(latin_share.iterdir()) if path.is_file()]
+        if not latin_share_files:
+            raise RuntimeError(f"No latin data files found in: {latin_share}")
+        entries.append((latin_so, "build/lexical/addon/natsclatin.so", 0o755))
+        for path in latin_share_files:
+            entries.append((path, path.relative_to(src_root).as_posix(), 0o644))
+        for rel in LATIN_DATA_FILES:
+            src = src_root / rel
+            if not src.is_file():
+                raise RuntimeError(f"Missing latin data file: {src}")
+            entries.append((src, rel, 0o644))
+        components.append("latin")
 
     metadata = {
         "schema_version": 1,
@@ -372,6 +392,11 @@ def main(argv=None):
     pkg.add_argument("--git-sha", default="")
     pkg.add_argument("--no-candidate-ui", action="store_true")
     pkg.add_argument("--no-latin", action="store_true")
+    pkg.add_argument(
+        "--allow-native",
+        action="store_true",
+        help="Allow packaging llama-server built with GGML_NATIVE=ON",
+    )
 
     args = parser.parse_args(argv)
     if args.command == "detect-target":
@@ -389,6 +414,7 @@ def main(argv=None):
             git_sha=args.git_sha,
             include_candidate_ui=not args.no_candidate_ui,
             include_latin=not args.no_latin,
+            allow_native=args.allow_native,
         )
         print(f"{digest}  {out.name}")
         return 0

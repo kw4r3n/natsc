@@ -64,7 +64,7 @@ build/smoke_fcitx build/smoke --ai
 
 ## GitHub Actions による自動検証
 
-- **軽量 CI（`.github/workflows/ci.yml`）**: push / PR ごとに実行され、`ubuntu-24.04` およびコンテナ 4 環境（`debian:trixie`・`fedora:latest`・`archlinux:latest`・`opensuse/tumbleweed`）で依存検出、`prepare`、`candidate-ui`、`lexical`、Python 単体テスト一式を約 2 分で検証します。
+- **軽量 CI（`.github/workflows/ci.yml`）**: push / PR ごとに実行され、`ubuntu-24.04` およびコンテナ 4 環境（`debian:trixie`・`fedora:latest`・`archlinux:latest`・`opensuse/tumbleweed`）で依存検出、`prepare`、`candidate-ui`、`lexical`、`make -C latin check`、および Bazel 不要の Python 単体テスト（`tests/test_*.py` のうち `test_dictionary_cli.py`・`test_natsc_scorer.py` を除く全件）を検証します。Bazel ビルドを伴う単体テストや結合検証はローカルの `make test` または手動ワークフロー `full-install.yml` で実行します。
 - **フルインストール検証（`.github/workflows/full-install.yml`）**: 手動実行（`workflow_dispatch`）専用のワークフローです。対象ディストロ（個別または `all`）ごとに、① `./install.sh --from-source --with-latin` でのフルビルド・`make smoke`・バンドル生成・アンインストール、② 開発ツールなしのクリーンコンテナで `./install.sh --prebuilt-file ... --with-latin` を使った高速導入・全バイナリの `ldd` 共有ライブラリ検証・`PySide6+GI` 読み込み・アンインストールを続けて検証します。
 - **リリースビルド（`.github/workflows/release.yml`）**: `v*` タグのプッシュ時または手動公開指定時に 5 環境向けプリビルドアーカイブを検証・生成し、GitHub Releases へ公開します。
 

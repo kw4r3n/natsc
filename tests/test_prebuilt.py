@@ -194,6 +194,41 @@ class PrebuiltTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "Unsupported archive entry"):
             prebuilt.safe_extract_tar(sym_tar, self.root / "extract2")
 
+    def test_package_bundle_requires_latin_artifacts_when_enabled(self):
+        src_root = self.root / "src-latin"
+        self._populate_source_tree(src_root)
+        archive_path = self.root / "out/natsc-arch-x86_64.tar.gz"
+
+        (src_root / "build/lexical/addon/natsclatin.so").unlink()
+        with self.assertRaisesRegex(RuntimeError, "Missing latin build artifact"):
+            prebuilt.package_bundle(src_root, archive_path, target="arch-x86_64", include_latin=True)
+
+        (src_root / "build/lexical/addon/natsclatin.so").write_bytes(b"latin-so")
+        (src_root / "build/lexical/share/fcitx5/natsc-latin/en.sqlite3").unlink()
+        with self.assertRaisesRegex(RuntimeError, "No latin data files"):
+            prebuilt.package_bundle(src_root, archive_path, target="arch-x86_64", include_latin=True)
+
+        shutil.rmtree(src_root / "build/lexical/share/fcitx5/natsc-latin")
+        with self.assertRaisesRegex(RuntimeError, "Missing latin data directory"):
+            prebuilt.package_bundle(src_root, archive_path, target="arch-x86_64", include_latin=True)
+
+    def test_package_bundle_guards_ggml_native_cmake_cache(self):
+        src_root = self.root / "src-native"
+        self._populate_source_tree(src_root)
+        cmake_cache = src_root / "build/runtime/CMakeCache.txt"
+        cmake_cache.write_text("CMAKE_BUILD_TYPE:STRING=Release\nGGML_NATIVE:BOOL=ON\n", encoding="utf-8")
+        archive_path = self.root / "out/natsc-arch-x86_64.tar.gz"
+
+        with self.assertRaisesRegex(RuntimeError, "GGML_NATIVE:BOOL=OFF"):
+            prebuilt.package_bundle(src_root, archive_path, target="arch-x86_64")
+
+        out, _ = prebuilt.package_bundle(src_root, archive_path, target="arch-x86_64", allow_native=True)
+        self.assertTrue(out.is_file())
+
+        cmake_cache.write_text("CMAKE_BUILD_TYPE:STRING=Release\nGGML_NATIVE:BOOL=OFF\n", encoding="utf-8")
+        out2, _ = prebuilt.package_bundle(src_root, archive_path, target="arch-x86_64")
+        self.assertTrue(out2.is_file())
+
 
 if __name__ == "__main__":
     unittest.main()

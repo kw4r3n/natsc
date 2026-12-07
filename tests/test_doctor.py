@@ -241,6 +241,48 @@ class DoctorTests(unittest.TestCase):
         self.assertIn("libqt6widgets6t64", ubu_cmd)
         self.assertIn("python3-venv", ubu_cmd)
 
+    def test_debian_candidate_ui_includes_qtdbus(self):
+        self.assertIn("python3-pyside6.qtdbus", doctor.DISTRO_PACKAGES["debian"]["candidate_ui"])
+        self.assertIn("python3-pyside6.qtdbus", doctor.DISTRO_RUNTIME_PACKAGES["debian"]["candidate_ui"])
+
+    def test_non_interactive_build_install_command_and_cli_flag(self):
+        self.assertEqual(
+            doctor.build_install_command("debian", ["latin"], non_interactive=True),
+            ["sudo", "apt", "install", "-y", "libhunspell-dev"],
+        )
+        self.assertEqual(
+            doctor.build_install_command("arch", ["latin"], non_interactive=True),
+            ["sudo", "pacman", "-S", "--needed", "--noconfirm", "hunspell"],
+        )
+        self.assertEqual(
+            doctor.build_install_command("fedora", ["latin"], non_interactive=True),
+            ["sudo", "dnf", "install", "-y", "hunspell-devel"],
+        )
+        self.assertEqual(
+            doctor.build_install_command("opensuse", ["latin"], non_interactive=True),
+            ["sudo", "zypper", "--non-interactive", "install", "hunspell-devel"],
+        )
+
+        with (
+            patch.object(doctor, "detect_distro", return_value="opensuse"),
+            patch.object(doctor.shutil, "which", side_effect=lambda name: f"/usr/bin/{name}"),
+            patch.object(doctor, "_pkg_config_exists", side_effect=lambda name: name != "hunspell"),
+            patch.object(doctor, "_python_module_exists", return_value=True),
+        ):
+            stdout = io.StringIO()
+            with contextlib.redirect_stdout(stdout):
+                code = doctor.main(["--latin", "--non-interactive", "--json"])
+        self.assertEqual(code, 1)
+        parsed = json.loads(stdout.getvalue())
+        self.assertEqual(
+            parsed["install_command"],
+            ["sudo", "zypper", "--non-interactive", "install", "hunspell-devel"],
+        )
+        self.assertEqual(
+            parsed["hints"]["opensuse"],
+            ["sudo zypper --non-interactive install hunspell-devel"],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

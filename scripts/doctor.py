@@ -24,6 +24,13 @@ DISTRO_CMD_PREFIX = {
     "opensuse": ["sudo", "zypper", "install"],
 }
 
+DISTRO_NONINTERACTIVE_PREFIX = {
+    "arch": ["sudo", "pacman", "-S", "--needed", "--noconfirm"],
+    "debian": ["sudo", "apt", "install", "-y"],
+    "fedora": ["sudo", "dnf", "install", "-y"],
+    "opensuse": ["sudo", "zypper", "--non-interactive", "install"],
+}
+
 DISTRO_PACKAGES = {
     "arch": {
         "core": [
@@ -66,6 +73,7 @@ DISTRO_PACKAGES = {
             "libwayland-bin",
             "python3-pyside6.qtquick",
             "python3-pyside6.qtwidgets",
+            "python3-pyside6.qtdbus",
             "python3-gi",
             "qml6-module-qtquick-controls",
         ],
@@ -149,6 +157,7 @@ DISTRO_RUNTIME_PACKAGES = {
             "libwayland-client0",
             "python3-pyside6.qtquick",
             "python3-pyside6.qtwidgets",
+            "python3-pyside6.qtdbus",
             "python3-gi",
             "qml6-module-qtquick-controls",
         ],
@@ -287,7 +296,15 @@ def _venv_python_module_exists(venv_python, module_name):
     )
 
 
-def build_install_command(distro, groups, *, debian_apt_pyside6=True, runtime_only=False, debian_qt6_t64=False):
+def build_install_command(
+    distro,
+    groups,
+    *,
+    debian_apt_pyside6=True,
+    runtime_only=False,
+    debian_qt6_t64=False,
+    non_interactive=False,
+):
     """Return a single deduplicated distro package install command list, or None."""
     table = DISTRO_RUNTIME_PACKAGES if runtime_only else DISTRO_PACKAGES
     if distro not in table or not groups:
@@ -313,7 +330,8 @@ def build_install_command(distro, groups, *, debian_apt_pyside6=True, runtime_on
         packages.append("python3-venv")
     if not packages:
         return None
-    return [*DISTRO_CMD_PREFIX[distro], *packages]
+    prefix = DISTRO_NONINTERACTIVE_PREFIX[distro] if non_interactive else DISTRO_CMD_PREFIX[distro]
+    return [*prefix, *packages]
 
 
 def _list_shared_libraries():
@@ -385,7 +403,7 @@ def _item(name, kind, ok, detail, required):
     }
 
 
-def check_all(require_candidate_ui=True, require_latin=False, runtime_only=False):
+def check_all(require_candidate_ui=True, require_latin=False, runtime_only=False, non_interactive=False):
     """Run dependency checks and return a structured report dictionary."""
     distro = detect_distro()
     cxx_env = os.environ.get("CXX")
@@ -617,6 +635,7 @@ def check_all(require_candidate_ui=True, require_latin=False, runtime_only=False
             debian_apt_pyside6=debian_apt_pyside6,
             runtime_only=runtime_only,
             debian_qt6_t64=debian_qt6_t64,
+            non_interactive=non_interactive,
         ),
         "hints": _build_hints(
             distro,
@@ -624,11 +643,20 @@ def check_all(require_candidate_ui=True, require_latin=False, runtime_only=False
             debian_apt_pyside6=debian_apt_pyside6,
             runtime_only=runtime_only,
             debian_qt6_t64=debian_qt6_t64,
+            non_interactive=non_interactive,
         ),
     }
 
 
-def _build_hints(distro, missing_groups, *, debian_apt_pyside6=True, runtime_only=False, debian_qt6_t64=False):
+def _build_hints(
+    distro,
+    missing_groups,
+    *,
+    debian_apt_pyside6=True,
+    runtime_only=False,
+    debian_qt6_t64=False,
+    non_interactive=False,
+):
     if not missing_groups:
         return {}
     table = DISTRO_RUNTIME_PACKAGES if runtime_only else DISTRO_PACKAGES
@@ -641,6 +669,7 @@ def _build_hints(distro, missing_groups, *, debian_apt_pyside6=True, runtime_onl
             debian_apt_pyside6=(debian_apt_pyside6 if name == "debian" and distro == "debian" else True),
             runtime_only=runtime_only,
             debian_qt6_t64=(debian_qt6_t64 if name == "debian" and distro == "debian" else False),
+            non_interactive=non_interactive,
         )
         if cmd:
             hints[name] = [" ".join(cmd)]
@@ -697,12 +726,18 @@ def main(argv=None):
         action="store_true",
         help="Check runtime dependencies only (for prebuilt binary installs)",
     )
+    parser.add_argument(
+        "--non-interactive",
+        action="store_true",
+        help="Include non-interactive package manager flags in install_command and hints",
+    )
     parser.add_argument("--json", action="store_true", help="Output JSON report")
     args = parser.parse_args(argv)
     report = check_all(
         require_candidate_ui=not args.no_candidate_ui,
         require_latin=args.latin,
         runtime_only=args.runtime_only,
+        non_interactive=args.non_interactive,
     )
     if args.json:
         print(json.dumps(report, ensure_ascii=False, indent=2))

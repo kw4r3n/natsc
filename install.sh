@@ -13,10 +13,16 @@ if ! command -v python3 >/dev/null 2>&1; then
   exit 1
 fi
 
+if ! python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)' >/dev/null 2>&1; then
+  PY_VER="$(python3 --version 2>&1 || true)"
+  printf '%s\n' "[エラー] Python 3.11 以降が必要です（現在: ${PY_VER:-unknown}）。" >&2
+  exit 1
+fi
+
 SCRIPT_DIR=""
 case "$0" in
   */*)
-    SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" 2>/dev/null && pwd || true)"
+    SCRIPT_DIR="$(CDPATH='' cd -- "$(dirname -- "$0")" 2>/dev/null && pwd || true)"
     ;;
 esac
 
@@ -24,11 +30,95 @@ if [ -n "$SCRIPT_DIR" ] && [ -f "$SCRIPT_DIR/scripts/install.py" ]; then
   exec python3 "$SCRIPT_DIR/scripts/install.py" "$@"
 fi
 
-# Standalone execution (e.g. curl ... | sh): download & verify prebuilt bundle.
+# Standalone execution (e.g. curl ... | sh): inspect flags before downloading bundle.
+BOOTSTRAP_REPO="${NATSC_REPO:-kw4r3n/natsc}"
+BOOTSTRAP_VERSION="${NATSC_VERSION:-latest}"
+BOOTSTRAP_FROM_SOURCE=0
+BOOTSTRAP_HELP=0
+BOOTSTRAP_UNINSTALL=0
+BOOTSTRAP_EXPECT=""
+for arg in "$@"; do
+  if [ -n "$BOOTSTRAP_EXPECT" ]; then
+    case "$BOOTSTRAP_EXPECT" in
+      release-version) BOOTSTRAP_VERSION="$arg" ;;
+      release-repo) BOOTSTRAP_REPO="$arg" ;;
+    esac
+    BOOTSTRAP_EXPECT=""
+    continue
+  fi
+  case "$arg" in
+    -h|--help)
+      BOOTSTRAP_HELP=1
+      ;;
+    --from-source)
+      BOOTSTRAP_FROM_SOURCE=1
+      ;;
+    --release-version)
+      BOOTSTRAP_EXPECT="release-version"
+      ;;
+    --release-version=*)
+      BOOTSTRAP_VERSION="${arg#*=}"
+      ;;
+    --release-repo)
+      BOOTSTRAP_EXPECT="release-repo"
+      ;;
+    --release-repo=*)
+      BOOTSTRAP_REPO="${arg#*=}"
+      ;;
+    uninstall)
+      BOOTSTRAP_UNINSTALL=1
+      ;;
+  esac
+done
+
+if [ -n "$BOOTSTRAP_EXPECT" ]; then
+  printf '%s\n' "[エラー] --${BOOTSTRAP_EXPECT} に値が指定されていません。" >&2
+  exit 2
+fi
+
+if [ "$BOOTSTRAP_HELP" -eq 1 ]; then
+  cat <<EOF
+Usage: install.sh [options]
+
+Standalone bootstrap downloads and verifies the prebuilt Natsc release bundle
+for this Linux distribution, then runs scripts/install.py with all options.
+
+Common options:
+  --with-latin            Also install Natsc Latin
+  --with-themes           Also install Natsc Light/Dark Classic UI themes
+  --no-candidate-ui       Skip Qt Quick candidate panel
+  --release-version TAG   Download a specific GitHub Release tag (default: latest)
+  -y, --yes               Accept dependency installation prompts automatically
+  --dry-run               Show planned actions without modifying files
+  -h, --help              Show this help message and exit
+
+Source build / uninstall from a repository checkout:
+  git clone https://github.com/${BOOTSTRAP_REPO}.git && cd natsc
+  ./install.sh --from-source
+  ./install.sh uninstall
+EOF
+  exit 0
+fi
+
+if [ "$BOOTSTRAP_FROM_SOURCE" -eq 1 ]; then
+  printf '%s\n' "[エラー] スタンドアロン実行では --from-source は使用できません。" >&2
+  printf '%s\n' "ソースからビルドする場合は次を実行してください:" >&2
+  printf '%s\n' "  git clone https://github.com/${BOOTSTRAP_REPO}.git && cd natsc && ./install.sh --from-source" >&2
+  exit 1
+fi
+
+if [ "$BOOTSTRAP_UNINSTALL" -eq 1 ]; then
+  printf '%s\n' "[エラー] スタンドアロン実行では巨大バンドルの再ダウンロードを避けるため uninstall を直接実行しません。" >&2
+  printf '%s\n' "クローン済みリポジトリから ./install.sh uninstall を実行するか、次を実行してください:" >&2
+  printf '%s\n' "  git clone --depth=1 https://github.com/${BOOTSTRAP_REPO}.git && cd natsc && ./install.sh uninstall" >&2
+  exit 1
+fi
+
+# Download & verify prebuilt bundle.
 TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/natsc-bootstrap.XXXXXX")"
 trap 'rm -rf "$TMP_DIR"' EXIT INT TERM
 
-NATSC_TMP_DIR="$TMP_DIR" python3 - <<'PY'
+NATSC_TMP_DIR="$TMP_DIR" NATSC_REPO="$BOOTSTRAP_REPO" NATSC_VERSION="$BOOTSTRAP_VERSION" python3 - <<'PY'
 import hashlib
 import os
 from pathlib import Path
@@ -82,10 +172,11 @@ if not target:
     sys.exit(1)
 
 filename = f"natsc-{target}.tar.gz"
+base_root = os.environ.get("NATSC_RELEASE_BASE_URL", f"https://github.com/{repo}/releases").rstrip("/")
 base = (
-    f"https://github.com/{repo}/releases/latest/download"
+    f"{base_root}/latest/download"
     if version == "latest"
-    else f"https://github.com/{repo}/releases/download/{version}"
+    else f"{base_root}/download/{version}"
 )
 
 try:
@@ -106,7 +197,7 @@ for line in sums_raw.decode("utf-8").splitlines():
     if len(parts) == 2 and parts[1].lstrip("*") == filename:
         expected = parts[0].lower()
         break
-if not expected or len(expected) != 64:
+if not expected or len(expected) != 64 or not all(c in "0123456789abcdef" for c in expected):
     print(f"[エラー] SHA256SUMS.txt に {filename} が見つかりません。", file=sys.stderr)
     sys.exit(1)
 
@@ -147,7 +238,13 @@ with tarfile.open(archive_path, "r:*") as tf:
             with tf.extractfile(m) as src, target_path.open("wb") as dst:
                 shutil.copyfileobj(src, dst)
             target_path.chmod(0o755 if (m.mode & 0o111) else 0o644)
+        else:
+            raise RuntimeError(f"Unsupported tar member: {m.name}")
 archive_path.unlink(missing_ok=True)
 PY
 
-python3 "$TMP_DIR/bundle/scripts/install.py" "$@"
+if [ ! -t 0 ] && [ -t 1 ] && [ -r /dev/tty ]; then
+  python3 "$TMP_DIR/bundle/scripts/install.py" "$@" </dev/tty
+else
+  python3 "$TMP_DIR/bundle/scripts/install.py" "$@"
+fi

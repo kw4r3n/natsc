@@ -325,6 +325,40 @@ class PrepareTests(unittest.TestCase):
             prepare.run(sys.executable, "-c", "import sys; sys.stderr.write('prepare failure detail\\n'); sys.exit(2)")
         self.assertIn("prepare failure detail", stderr.getvalue())
 
+    def test_missing_build_dir_despite_matching_stamp_reprepares(self):
+        lock = json.loads((self.root / "upstream.json").read_text(encoding="utf-8"))
+        for name in ("mozkey", "fcitx-mozc", "llama.cpp"):
+            upstream = self.root / f"upstream-{name}"
+            shutil.copytree(self.root / "build" / name, upstream)
+            lock[name]["url"] = str(upstream)
+        (self.root / "upstream.json").write_text(json.dumps(lock), encoding="utf-8")
+
+        prepare.prepare()
+        self.assertTrue((self.root / "build/prepared.sha256").is_file())
+        for name in ("mozkey", "fcitx-mozc", "llama.cpp"):
+            shutil.rmtree(self.root / "build" / name)
+        self.assertTrue((self.root / "build/prepared.sha256").is_file())
+
+        prepare.prepare()
+        for name in ("mozkey", "fcitx-mozc", "llama.cpp"):
+            self.assertTrue((self.root / "build" / name).is_dir())
+        self.assertEqual((self.root / "build/mozkey/src/local.txt").read_text(encoding="utf-8"), "local\n")
+
+    def test_rollback_restores_tree_if_interrupted_right_after_backup_rename(self):
+        original = Path.rename
+
+        def interrupt_after_backup_rename(path, destination):
+            result = original(path, destination)
+            if Path(destination).name == "mozkey.previous":
+                raise KeyboardInterrupt("interrupted right after backup rename")
+            return result
+
+        with patch.object(Path, "rename", interrupt_after_backup_rename):
+            with self.assertRaises(KeyboardInterrupt):
+                prepare.prepare()
+        self.assertTrue((self.root / "build/mozkey").is_dir())
+        self.assertEqual(prepare.run("git", "status", "--porcelain", cwd=self.root / "build/mozkey"), "")
+
 
 if __name__ == "__main__":
     unittest.main()
