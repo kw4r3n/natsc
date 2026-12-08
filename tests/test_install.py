@@ -733,6 +733,91 @@ class UnifiedInstallTests(unittest.TestCase):
         )
         self.assertEqual(run_mock2.call_args.args[0], ["make", "build", "runtime", "model", "candidate-ui"])
 
+    def test_systemd_dir_and_update_preserve_options_across_symlinks(self):
+        dotfiles_systemd = self.root / "dotfiles/config/systemd/user"
+        config_systemd = self.config / "systemd/user"
+        config_systemd.mkdir(parents=True, exist_ok=True)
+        (config_systemd / "natsc-inference.service").symlink_to(dotfiles_systemd / "natsc-inference.service")
+        (config_systemd / "natsc-candidate-ui.service").symlink_to(dotfiles_systemd / "natsc-candidate-ui.service")
+
+        res = unified_installer.install_all(
+            self.data,
+            self.config,
+            self.state,
+            with_latin=True,
+            with_themes=False,
+            with_icons=False,
+            enable_services=False,
+            skip_build=True,
+            fcitx_setup=False,
+            interactive=False,
+            systemd_dir=dotfiles_systemd,
+        )
+        self.assertEqual(res["systemd_dir"], dotfiles_systemd)
+        self.assertTrue((dotfiles_systemd / "natsc-inference.service").is_file())
+        self.assertTrue((dotfiles_systemd / "natsc-candidate-ui.service").is_file())
+        self.assertTrue((config_systemd / "natsc-inference.service").is_symlink())
+
+        state_file = self.data / unified_installer.INSTALL_STATE_NAME
+        saved = json.loads(state_file.read_text(encoding="utf-8"))
+        self.assertEqual(saved["systemd_dir"], str(dotfiles_systemd))
+        self.assertTrue(saved["with_latin"])
+        self.assertFalse(saved["with_themes"])
+        self.assertFalse(saved["with_icons"])
+
+        # Remove theme/latin marker artifacts isn't needed; update without flags keeps saved choices
+        # and adding --with-themes updates the recorded options.
+        env_patch = {
+            "XDG_DATA_HOME": str(self.data),
+            "XDG_CONFIG_HOME": str(self.config),
+            "XDG_STATE_HOME": str(self.state),
+        }
+        with patch.dict(os.environ, env_patch):
+            rc = unified_installer.main(
+                ["update", "--skip-build", "--no-services", "--no-fcitx-setup", "--with-themes"]
+            )
+            self.assertEqual(rc, 0)
+            updated = json.loads(state_file.read_text(encoding="utf-8"))
+            self.assertEqual(updated["systemd_dir"], str(dotfiles_systemd))
+            self.assertTrue(updated["with_latin"])
+            self.assertTrue(updated["with_themes"])
+            self.assertFalse(updated["with_icons"])
+            self.assertTrue((self.data / "fcitx5/themes/natsc-dark/theme.conf").is_file())
+
+            rc_un = unified_installer.main(["uninstall", "--no-services"])
+            self.assertEqual(rc_un, 0)
+        self.assertFalse((dotfiles_systemd / "natsc-inference.service").exists())
+        self.assertFalse((dotfiles_systemd / "natsc-candidate-ui.service").exists())
+        self.assertFalse(state_file.exists())
+
+    def test_update_infers_installed_options_when_state_file_missing(self):
+        unified_installer.install_all(
+            self.data,
+            self.config,
+            self.state,
+            with_latin=True,
+            with_themes=True,
+            with_icons=False,
+            enable_services=False,
+            skip_build=True,
+            fcitx_setup=False,
+            interactive=False,
+        )
+        state_file = self.data / unified_installer.INSTALL_STATE_NAME
+        state_file.unlink()
+        env_patch = {
+            "XDG_DATA_HOME": str(self.data),
+            "XDG_CONFIG_HOME": str(self.config),
+            "XDG_STATE_HOME": str(self.state),
+        }
+        with patch.dict(os.environ, env_patch):
+            rc = unified_installer.main(["update", "--skip-build", "--no-services", "--no-fcitx-setup"])
+            self.assertEqual(rc, 0)
+        inferred_saved = json.loads(state_file.read_text(encoding="utf-8"))
+        self.assertTrue(inferred_saved["with_latin"])
+        self.assertTrue(inferred_saved["with_themes"])
+        self.assertFalse(inferred_saved["with_icons"])
+
 
 class InstallShStandaloneTests(unittest.TestCase):
     def setUp(self):
@@ -759,6 +844,12 @@ class InstallShStandaloneTests(unittest.TestCase):
         help_res = self._run_sh(["--help"])
         self.assertEqual(help_res.returncode, 0, help_res.stderr)
         self.assertIn("Usage: install.sh", help_res.stdout)
+        self.assertIn("update", help_res.stdout)
+        self.assertIn("--systemd-dir", help_res.stdout)
+
+        dir_arg_res = self._run_sh(["--systemd-dir", "uninstall", "--help"])
+        self.assertEqual(dir_arg_res.returncode, 0, dir_arg_res.stderr)
+        self.assertIn("Usage: install.sh", dir_arg_res.stdout)
 
         src_res = self._run_sh(["--from-source", "--release-repo=example/natsc"])
         self.assertNotEqual(src_res.returncode, 0)

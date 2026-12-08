@@ -30,6 +30,48 @@ ICON_NAMES = ("natsc", "natsc-latin")
 ICON_SIZES = (16, 32, 48, 128, 256)
 LATIN_LANGS = ("en", "fr", "de", "hu")
 PYSIDE6_SPEC = "PySide6-Essentials>=6.7,<6.13"
+INSTALL_STATE_NAME = "natsc/install-state.json"
+
+
+def _resolve_systemd_dir(systemd_dir, config_home):
+    unit_dir = (config_home / "systemd/user") if systemd_dir is None else Path(systemd_dir).expanduser()
+    validate_path(unit_dir, "systemd_dir")
+    return unit_dir
+
+
+def load_install_state(data_home):
+    state_path = data_home / INSTALL_STATE_NAME
+    if state_path.is_symlink():
+        raise RuntimeError(f"Preserving symlink: {state_path}")
+    if not state_path.is_file():
+        return {}
+    try:
+        loaded = json.loads(state_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return loaded if isinstance(loaded, dict) else {}
+
+
+def infer_installed_options(data_home, config_home):
+    runtime_installed = (data_home / "natsc/runtime").is_dir()
+    return {
+        "with_latin": (data_home / "natsc/latin/natsclatin.so").is_file(),
+        "with_themes": (data_home / "fcitx5/themes/natsc-dark").is_dir(),
+        "with_candidate_ui": (data_home / "natsc/candidate-ui").is_dir() if runtime_installed else True,
+        "with_icons": (data_home / "icons/hicolor/scalable/apps/natsc.svg").is_file() if runtime_installed else True,
+        "systemd_dir": str(config_home / "systemd/user"),
+    }
+
+
+def save_install_state(data_home, state):
+    state_path = data_home / INSTALL_STATE_NAME
+    if state_path.is_symlink():
+        raise RuntimeError(f"Preserving symlink: {state_path}")
+    install_runtime.atomic_write(
+        state_path,
+        (json.dumps(state, ensure_ascii=False, indent=2) + "\n").encode("utf-8"),
+        mode=0o644,
+    )
 
 
 def _default_python_executable():
@@ -477,11 +519,15 @@ def install_all(
     prebuilt_file=None,
     release_version="latest",
     release_repo=prebuilt.DEFAULT_REPO,
+    systemd_dir=None,
+    is_update=False,
 ):
     """Install Natsc into user XDG paths from prebuilt bundles or local source build."""
     _check_not_root()
     for path in (data_home, config_home, state_home):
         validate_path(path, "XDG path")
+    unit_dir = _resolve_systemd_dir(systemd_dir, config_home)
+    previous_state = load_install_state(data_home)
     if install_mode not in ("auto", "prebuilt", "from-source"):
         raise ValueError(f"Unsupported install_mode: {install_mode!r}")
     if prebuilt_file is not None and install_mode == "from-source":
@@ -527,12 +573,13 @@ def install_all(
             print(f"  7. Natsc Latin 配置 -> {data_home / 'natsc/latin'}, {data_home / 'fcitx5/natsc-latin'}")
         if with_themes:
             print(f"  8. Classic UI テーマ配置 -> {data_home / 'fcitx5/themes'}")
+        print(f"  9. systemd ユニット配置 -> {unit_dir}")
         if enable_services:
             units = ["natsc-inference.service"]
             if with_candidate_ui:
                 units.append("natsc-candidate-ui.service")
-            print(f"  9. systemd ユーザーサービス有効化・再起動: {', '.join(units)}")
-        return {"dry_run": True, "targets": targets}
+            print(f"  10. systemd ユーザーサービス有効化・再起動: {', '.join(units)}")
+        return {"dry_run": True, "targets": targets, "systemd_dir": unit_dir}
 
     gui_python = _default_python_executable()
     with tempfile.TemporaryDirectory(prefix="natsc-install-") as work_tmp:
@@ -540,13 +587,15 @@ def install_all(
         artifact_root = ROOT
         model_override = None
         used_mode = "skip-build" if skip_build else "from-source"
+        installed_version = used_mode
 
         if not skip_build:
             bundle_root = None
+            bundle_meta = None
             if prebuilt_file is not None:
-                bundle_root, _meta = prebuilt.extract_local_bundle(prebuilt_file, work_tmp_path / "bundle")
+                bundle_root, bundle_meta = prebuilt.extract_local_bundle(prebuilt_file, work_tmp_path / "bundle")
             elif install_mode != "from-source" and local_bundle:
-                prebuilt.load_bundle_metadata(ROOT)
+                bundle_meta = prebuilt.load_bundle_metadata(ROOT)
                 bundle_root = ROOT
             elif install_mode in ("auto", "prebuilt"):
                 if detected_target is None:
@@ -557,7 +606,7 @@ def install_all(
                 else:
                     try:
                         print(f"ビルド済みバイナリ ({detected_target}) を取得しています...")
-                        bundle_root, _meta = prebuilt.download_release_bundle(
+                        bundle_root, bundle_meta = prebuilt.download_release_bundle(
                             detected_target,
                             work_tmp_path,
                             repo=release_repo,
@@ -572,6 +621,7 @@ def install_all(
 
             if bundle_root is not None:
                 used_mode = "prebuilt"
+                installed_version = (bundle_meta or {}).get("version") or "prebuilt"
                 artifact_root = bundle_root
                 if with_latin and not (artifact_root / "build/lexical/addon/natsclatin.so").is_file():
                     raise RuntimeError(
@@ -644,6 +694,7 @@ def install_all(
             gui_python=gui_python,
             source_root=artifact_root,
             model_path=model_override,
+            systemd_dir=unit_dir,
         )
         backup_dir = publish_files(files_to_publish, state_home, backup_prefix="install")
 
@@ -655,7 +706,22 @@ def install_all(
                 state_home,
                 python_executable=gui_python,
                 source_root=artifact_root,
+                systemd_dir=unit_dir,
             )
+
+        save_install_state(
+            data_home,
+            {
+                "schema_version": 1,
+                "version": installed_version,
+                "mode": used_mode,
+                "systemd_dir": str(unit_dir),
+                "with_latin": bool(with_latin),
+                "with_themes": bool(with_themes),
+                "with_candidate_ui": bool(with_candidate_ui),
+                "with_icons": bool(with_icons),
+            },
+        )
 
     if with_icons:
         _run_icon_cache(data_home)
@@ -667,7 +733,10 @@ def install_all(
     if enable_services:
         services_ok = _manage_services(units, "start")
 
-    print("\nNatsc のインストールが完了しました。")
+    action_label = "更新" if is_update else "インストール"
+    print(f"\nNatsc の{action_label}が完了しました。")
+    if is_update and previous_state.get("version"):
+        print(f"  バージョン: {previous_state['version']} -> {installed_version}")
     print(f"  導入方式: {used_mode}")
     print(f"  ランタイム: {runtime_dir}")
     print(f"  推論サービス: {inference_unit}")
@@ -698,11 +767,13 @@ def install_all(
         "runtime": runtime_dir,
         "backup": backup_dir,
         "candidate_ui": candidate_result,
+        "systemd_dir": unit_dir,
         "services_ok": services_ok,
     }
 
 
-def _collect_managed_uninstall_paths(data_home, config_home):
+def _collect_managed_uninstall_paths(data_home, config_home, systemd_dir=None):
+    unit_dir = _resolve_systemd_dir(systemd_dir, config_home)
     dirs = [
         data_home / "natsc/runtime",
         data_home / "natsc/candidate-ui",
@@ -713,6 +784,7 @@ def _collect_managed_uninstall_paths(data_home, config_home):
         data_home / "fcitx5/themes/natsc-dark",
     ]
     files = [
+        data_home / INSTALL_STATE_NAME,
         data_home / "fcitx5/addon/natsc.conf",
         data_home / "fcitx5/addon/natscquick.conf",
         data_home / "fcitx5/addon/natsclatin.conf",
@@ -721,9 +793,9 @@ def _collect_managed_uninstall_paths(data_home, config_home):
         data_home / "applications/natsc-settings.desktop",
         data_home / "applications/natsc-dictionary.desktop",
         data_home / "applications/natsc-candidate-ui.desktop",
-        config_home / "systemd/user/natsc-inference.service",
-        config_home / "systemd/user/natsc-inference.service.bak",
-        config_home / "systemd/user/natsc-candidate-ui.service",
+        unit_dir / "natsc-inference.service",
+        unit_dir / "natsc-inference.service.bak",
+        unit_dir / "natsc-candidate-ui.service",
     ]
     for name in ICON_NAMES:
         for size in ICON_SIZES:
@@ -768,16 +840,19 @@ def uninstall_all(
     disable_services=True,
     with_classicui=False,
     addon_home=None,
+    systemd_dir=None,
     dry_run=False,
 ):
     """Remove Natsc-installed user files and services while preserving personal data."""
     for path in (data_home, config_home, state_home):
         validate_path(path, "XDG path")
+    saved_systemd = load_install_state(data_home).get("systemd_dir") if systemd_dir is None else None
+    unit_dir = _resolve_systemd_dir(systemd_dir if systemd_dir is not None else saved_systemd, config_home)
     addon_home = addon_home or Path.home() / ".local/lib/fcitx5"
     if with_classicui:
         validate_path(addon_home, "Addon path")
 
-    dirs, files = _collect_managed_uninstall_paths(data_home, config_home)
+    dirs, files = _collect_managed_uninstall_paths(data_home, config_home, systemd_dir=unit_dir)
     classicui_files = _collect_classicui_uninstall_files(addon_home) if with_classicui else []
 
     for path in [*dirs, *files, *classicui_files]:
@@ -800,7 +875,7 @@ def uninstall_all(
         units = [
             name
             for name in ("natsc-inference.service", "natsc-candidate-ui.service")
-            if (config_home / "systemd/user" / name).exists()
+            if (unit_dir / name).exists() or (config_home / "systemd/user" / name).exists()
         ]
         if units:
             _manage_services(units, "stop")
@@ -875,15 +950,33 @@ def build_parser():
         target.add_argument("--no-install-deps", action="store_true", help="Do not offer automatic OS dependency installation", **default_kwargs)
         target.add_argument("--no-fcitx-setup", action="store_true", help="Do not offer restarting Fcitx 5 and opening settings after install", **default_kwargs)
         target.add_argument("--refresh-build", action="store_true", help="Archive stale build/ prepared sources before building", **default_kwargs)
+        target.add_argument(
+            "--systemd-dir",
+            type=Path,
+            help="Directory to write systemd user unit files (default: $XDG_CONFIG_HOME/systemd/user)",
+            **default_kwargs,
+        )
 
     add_install_flags(parser)
     install_parser = subparsers.add_parser("install", help="Build and install Natsc into user XDG paths")
     add_install_flags(install_parser, suppress_defaults=True)
 
+    update_parser = subparsers.add_parser(
+        "update",
+        help="Update an existing Natsc installation keeping previous options",
+    )
+    add_install_flags(update_parser, suppress_defaults=True)
+
     uninstall_parser = subparsers.add_parser("uninstall", help="Remove installed Natsc files while keeping personal data")
     uninstall_parser.add_argument("--no-services", action="store_true", help="Skip systemd --user disable/stop")
     uninstall_parser.add_argument("--with-classicui", action="store_true", help="Also remove verified Classic UI loader files")
     uninstall_parser.add_argument("--addon-dir", type=Path, default=Path.home() / ".local/lib/fcitx5")
+    uninstall_parser.add_argument(
+        "--systemd-dir",
+        type=Path,
+        default=None,
+        help="Directory holding systemd user unit files (default: saved state or $XDG_CONFIG_HOME/systemd/user)",
+    )
     uninstall_parser.add_argument("--dry-run", action="store_true", help="Show planned removals without modifying files")
     return parser
 
@@ -903,33 +996,69 @@ def main(argv=None):
                 disable_services=not args.no_services,
                 with_classicui=args.with_classicui,
                 addon_home=args.addon_dir,
+                systemd_dir=args.systemd_dir,
                 dry_run=args.dry_run,
             )
         else:
-            if args.prebuilt and args.from_source:
+            arg_dict = vars(args)
+            is_update = args.command == "update"
+            if is_update:
+                saved = load_install_state(data_home)
+                inferred = infer_installed_options(data_home, config_home)
+                base_systemd = saved.get("systemd_dir") or inferred["systemd_dir"]
+                with_latin = bool(arg_dict.get("with_latin")) or bool(saved.get("with_latin", inferred["with_latin"]))
+                with_themes = bool(arg_dict.get("with_themes")) or bool(
+                    saved.get("with_themes", inferred["with_themes"])
+                )
+                with_candidate_ui = (
+                    False
+                    if arg_dict.get("no_candidate_ui")
+                    else bool(saved.get("with_candidate_ui", inferred["with_candidate_ui"]))
+                )
+                with_icons = (
+                    False
+                    if arg_dict.get("no_icons")
+                    else bool(saved.get("with_icons", inferred["with_icons"]))
+                )
+                systemd_dir = (
+                    arg_dict["systemd_dir"]
+                    if arg_dict.get("systemd_dir") is not None
+                    else (Path(base_systemd) if base_systemd else None)
+                )
+            else:
+                with_latin = bool(arg_dict.get("with_latin", False))
+                with_themes = bool(arg_dict.get("with_themes", False))
+                with_candidate_ui = not bool(arg_dict.get("no_candidate_ui", False))
+                with_icons = not bool(arg_dict.get("no_icons", False))
+                systemd_dir = arg_dict.get("systemd_dir", None)
+            prebuilt_flag = bool(arg_dict.get("prebuilt", False))
+            from_source_flag = bool(arg_dict.get("from_source", False))
+            if prebuilt_flag and from_source_flag:
                 raise RuntimeError("--prebuilt と --from-source は同時に指定できません。")
-            install_mode = "from-source" if args.from_source else ("prebuilt" if args.prebuilt else "auto")
+            install_mode = "from-source" if from_source_flag else ("prebuilt" if prebuilt_flag else "auto")
             install_all(
                 data_home,
                 config_home,
                 state_home,
-                with_latin=args.with_latin,
-                with_themes=args.with_themes,
-                with_candidate_ui=not args.no_candidate_ui,
-                with_icons=not args.no_icons,
-                enable_services=not args.no_services,
-                skip_build=args.skip_build,
-                dry_run=args.dry_run,
-                auto_install_deps=not args.no_install_deps,
-                auto_yes=args.auto_yes,
-                refresh_build=args.refresh_build,
-                fcitx_setup=not args.no_fcitx_setup,
+                with_latin=with_latin,
+                with_themes=with_themes,
+                with_candidate_ui=with_candidate_ui,
+                with_icons=with_icons,
+                enable_services=not bool(arg_dict.get("no_services", False)),
+                skip_build=bool(arg_dict.get("skip_build", False)),
+                dry_run=bool(arg_dict.get("dry_run", False)),
+                auto_install_deps=not bool(arg_dict.get("no_install_deps", False)),
+                auto_yes=bool(arg_dict.get("auto_yes", False)),
+                refresh_build=bool(arg_dict.get("refresh_build", False)),
+                fcitx_setup=not bool(arg_dict.get("no_fcitx_setup", False)),
                 install_mode=install_mode,
-                prebuilt_file=args.prebuilt_file,
-                release_version=args.release_version,
-                release_repo=args.release_repo,
+                prebuilt_file=arg_dict.get("prebuilt_file", None),
+                release_version=arg_dict.get("release_version", "latest"),
+                release_repo=arg_dict.get("release_repo", prebuilt.DEFAULT_REPO),
+                systemd_dir=systemd_dir,
+                is_update=is_update,
             )
-    except RuntimeError as exc:
+    except (RuntimeError, ValueError) as exc:
         print(f"[エラー] {exc}", file=sys.stderr)
         return 1
     return 0

@@ -246,10 +246,22 @@ window.close()
         (runtime / "unit.sha256").write_text(hashlib.sha256(old_unit.encode()).hexdigest() + "\n")
         installer.install(self.data, self.config)
         self.assertIn("RestartSec=3", unit.read_text())
+        self.assertFalse(unit.with_suffix(".service.bak").exists())
         self.assertEqual(
             (runtime / "unit.sha256").read_text().strip(),
             hashlib.sha256(unit.read_bytes()).hexdigest(),
         )
+
+    def test_installs_unit_into_explicit_systemd_dir_despite_symlink_in_config(self):
+        custom_dir = self.root / "dotfiles/systemd/user"
+        config_unit_dir = self.config / "systemd/user"
+        config_unit_dir.mkdir(parents=True, exist_ok=True)
+        config_unit = config_unit_dir / "natsc-inference.service"
+        config_unit.symlink_to(custom_dir / "natsc-inference.service")
+        _, unit = installer.install(self.data, self.config, systemd_dir=custom_dir)
+        self.assertEqual(unit, custom_dir / "natsc-inference.service")
+        self.assertTrue(unit.is_file() and not unit.is_symlink())
+        self.assertTrue(config_unit.is_symlink())
 
     def test_publication_failure_rolls_back_previous_replacements(self):
         runtime, unit = installer.install(self.data, self.config)

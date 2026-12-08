@@ -65,6 +65,14 @@ for arg in "$@"; do
     --release-repo=*)
       BOOTSTRAP_REPO="${arg#*=}"
       ;;
+    --systemd-dir)
+      BOOTSTRAP_EXPECT="systemd-dir"
+      ;;
+    --prebuilt-file)
+      BOOTSTRAP_EXPECT="prebuilt-file"
+      ;;
+    --systemd-dir=*|--prebuilt-file=*)
+      ;;
     uninstall)
       BOOTSTRAP_UNINSTALL=1
       ;;
@@ -78,14 +86,18 @@ fi
 
 if [ "$BOOTSTRAP_HELP" -eq 1 ]; then
   cat <<EOF
-Usage: install.sh [options]
+Usage: install.sh [update] [options]
 
 Standalone bootstrap downloads and verifies the prebuilt Natsc release bundle
 for this Linux distribution, then runs scripts/install.py with all options.
 
+Subcommands:
+  update                  Update an existing install keeping previous options
+
 Common options:
   --with-latin            Also install Natsc Latin
   --with-themes           Also install Natsc Light/Dark Classic UI themes
+  --systemd-dir DIR       Write systemd user units to DIR (e.g. dotfiles dir)
   --no-candidate-ui       Skip Qt Quick candidate panel
   --release-version TAG   Download a specific GitHub Release tag (default: latest)
   -y, --yes               Accept dependency installation prompts automatically

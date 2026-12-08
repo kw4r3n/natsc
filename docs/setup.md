@@ -40,6 +40,8 @@ curl -fsSL https://raw.githubusercontent.com/kw4r3n/natsc/main/install.sh | sh
 - `./install.sh --dry-run`: ファイル変更やコマンド実行を行わず、処理内容だけを確認します。
 - `./install.sh --skip-build`: 既存の `build/` 成果物だけを使って配置を行います。
 - `./install.sh --no-candidate-ui` / `--no-services`: Qt Quick 候補パネルや systemd ユーザーサービス有効化を省略します。
+- `./install.sh --systemd-dir DIR`: systemd ユーザーユニット（`natsc-inference.service` / `natsc-candidate-ui.service`）の書き出し先を指定します（dotfiles 管理下の実体ディレクトリを指定したい場合などに利用できます）。
+- `./install.sh update`（または `make update`）: 既存導入で選んだオプション（`--with-latin`・`--with-themes`・`--systemd-dir` 等）を引き継いで更新します（設定記録が無い既存環境では導入済みファイルから自動判定します）。
 - `make uninstall`（または `./install.sh uninstall`）: 配置したファイルとサービスを安全に削除します（`~/.config/natsc/` と `~/.local/state/natsc/` の個人データ・バックアップは保持されます）。
 
 個別のビルド・試用・システム領域への配置を行う場合は、以降の手順を参照してください。
@@ -217,7 +219,7 @@ make install-icons
 
 ### 更新手順
 
-かんたん導入（`./install.sh` または `curl -fsSL https://raw.githubusercontent.com/kw4r3n/natsc/main/install.sh | sh`）を使っている場合は、入力中の文字を確定してから同じコマンドを再実行するだけで設定・辞書・学習データを保持したまま更新できます（更新前のファイルは `~/.local/state/natsc/backups/` へ退避されます）。ソースビルドを更新する場合は `./install.sh --from-source --refresh-build` を実行してください。
+かんたん導入（`./install.sh` または `curl -fsSL https://raw.githubusercontent.com/kw4r3n/natsc/main/install.sh | sh`）を使っている場合は、入力中の文字を確定してから `./install.sh update`（または `make update`）を実行すると、前回指定したオプション（`--with-latin`・`--systemd-dir` 等）を引き継いだまま設定・辞書・学習データを保持して更新できます（更新前のファイルは `~/.local/state/natsc/backups/` へ退避されます）。初回やオプションを変更してやり直す場合は同じコマンドへ必要なフラグを付けて実行し、ソースビルドを強制する場合は `./install.sh update --from-source --refresh-build` を実行してください。
 
 個別の手動ビルドで更新する場合は次の手順で行います。
 

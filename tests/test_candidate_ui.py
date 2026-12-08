@@ -625,5 +625,20 @@ class PanelTests(unittest.TestCase):
                 unit.unlink();unit.symlink_to(root/'custom.service')
                 with self.assertRaisesRegex(RuntimeError,'symlink'):installer.install(data,config,state)
 
+    def test_install_respects_explicit_systemd_dir_despite_config_symlink(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            self.sources(root)
+            data, config, state = (root / name for name in ('data', 'config', 'state'))
+            custom_dir = root / 'dotfiles/systemd/user'
+            config_unit_dir = config / 'systemd/user'
+            config_unit_dir.mkdir(parents=True, exist_ok=True)
+            (config_unit_dir / 'natsc-candidate-ui.service').symlink_to(custom_dir / 'natsc-candidate-ui.service')
+            with patch.object(installer, 'ROOT', root):
+                _, unit, _ = installer.install(data, config, state, systemd_dir=custom_dir)
+            self.assertEqual(unit, custom_dir / 'natsc-candidate-ui.service')
+            self.assertTrue(unit.is_file() and not unit.is_symlink())
+            self.assertTrue((config_unit_dir / 'natsc-candidate-ui.service').is_symlink())
+
 
 if __name__=='__main__':unittest.main()
