@@ -89,7 +89,7 @@ jobs:
             bootstrap: dnf install -y python3 ca-certificates shadow-utils util-linux
           - name: archlinux-latest
             image: archlinux:latest
-            bootstrap: pacman -Syu --noconfirm python ca-certificates
+            bootstrap: pacman -Syu --noconfirm python ca-certificates ttf-dejavu
           - name: opensuse-tumbleweed
             image: opensuse/tumbleweed
             bootstrap: zypper --non-interactive refresh && zypper --non-interactive install python3 ca-certificates shadow

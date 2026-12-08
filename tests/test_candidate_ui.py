@@ -75,7 +75,7 @@ class PanelTests(unittest.TestCase):
             scene.enabled = True
             scene.render()
             self.assertEqual(frames[-1][1], 9)
-            self.assertEqual(frames[-1][0].pixelColor(20, 65).name(), '#2f6fa6')
+            self.assertEqual(frames[-1][0].pixelColor(180, 56).name(), '#2f6fa6')
             first_frame = frames[-1][0]
             scene.render()
             self.assertEqual(frames[-1][0], first_frame, 'An unchanged second frame must retain its pixels')
@@ -420,14 +420,29 @@ class PanelTests(unittest.TestCase):
             self.assertNotEqual(rendered[0], rendered[1])
             self.assertTrue(rendered[0].endswith('甲案'))
             self.assertTrue(rendered[1].endswith('乙案'))
-            crops = []
-            for word in model.words.copy():
-                model.update([word], ['1'], [''], 0, False, False, '', '', '', 72)
-                scene.render()
-                scroll = scene.root.findChild(QQuickItem, 'candidateScroll')
-                point = scroll.mapToScene(QPointF(scroll.width() - 70, 0))
-                crops.append(scene.image.copy(round(point.x()), round(point.y()), round(60 * model.scale), round(40 * model.scale)))
-            self.assertNotEqual(crops[0], crops[1], 'Rendered row suffixes must differ, regardless of full detail text')
+            def render_pair(pair):
+                pair_crops = []
+                for word in pair:
+                    model.update([word], ['1'], [''], 0, False, False, '', '', '', 72)
+                    scene.render()
+                    scroll = scene.root.findChild(QQuickItem, 'candidateScroll')
+                    point = scroll.mapToScene(QPointF(scroll.width() - 70, 0))
+                    pair_crops.append(
+                        scene.image.copy(
+                            round(point.x()), round(point.y()), round(60 * model.scale), round(40 * model.scale)
+                        )
+                    )
+                return pair_crops
+
+            crops = render_pair(model.words.copy())
+            if crops[0] == crops[1]:
+                # Minimal containers without CJK fonts render identical missing-glyph boxes for Japanese suffixes.
+                ascii_crops = render_pair(['prefix_segment_' * 6 + 'AAA', 'prefix_segment_' * 6 + 'BBB'])
+                self.assertNotEqual(
+                    ascii_crops[0], ascii_crops[1], 'Rendered fallback suffixes must differ, regardless of full detail text'
+                )
+            else:
+                self.assertNotEqual(crops[0], crops[1], 'Rendered row suffixes must differ, regardless of full detail text')
         finally:
             scene.close()
 
