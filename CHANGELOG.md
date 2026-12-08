@@ -1,5 +1,12 @@
 # 変更履歴
 
+## v2026.12.08.1 (2026-12-08)
+
+- **日本語ライブ変換・日英自動混在・C++ コア修正**: ライブ変換中（`live_conversion()`）のハイライトで日英自動混在判定が崩れる不具合、混在入力の途中無効化による未確定文字列消失、大文字・`live_conversion_delay_msec=0` 時の日本語リプレイ誤変換、同一秒内のユーザー辞書更新取りこぼしを修正。設定 GUI の null 参照・ピクセルフォント対応・`/proc/self/exe` 再起動、辞書 CLI の読み取り専用 `list` 無ロック化、プロンプト NFKC 展開後の 8192 バイト上限調整を実施。
+- **Qt Quick 候補パネル安定化**: `CandidatePanel.qml` のバインディングループ解消と補助文 2 行上限、`OffscreenScene` 終了時の QML 破棄リーク・null `TypeError` 解消、KWin 再起動時の自動再接続、リサイズ後の画面外即時クランプ、マルチモニタ中央座標判定、Wayland ホイール速度修正および `wl_seat` 再バインド・ポインタモーション集約を実施。
+- **インストーラー・ランタイム・CI / リリース基盤**: `install.sh` の Python 3.11+ 事前検証・引数事前解釈・`curl | sh` 時の `/dev/tty` 再接続、Debian / Ubuntu での `apt update` 後パッケージ再評価、`PySide6` venv 導入条件の厳格化とバージョン上限固定、`install_runtime.py` の systemd ユニットハッシュ追跡、`run_local.py` の認証付き `/health` 起動タイムアウト、`Makefile` の `ld.lld` 対応、`release.yml` のタグ・Latin 検証修正、5 ディストロ CI のテスト拡充（`make -C latin check` + 18 テストモジュール）を実施。
+- **Natsc Latin と保守整理**: `SelectionHistory` の WAL 化・eviction 改善・`openat` 堅牢化、利用不能モデル／履歴の再試行、複数語スペル修正候補のコンテキスト分割、不正 UTF-8 接頭辞ガード、古い `experiments/candidate-ui/` の削除を実施。
+
 ## v2026.12.04.1 (2026-12-04)
 
 - **ビルド済みバイナリ配布と高速インストーラー**: Ubuntu 24.04 / Debian 13 / Fedora / Arch 系 / openSUSE Tumbleweed（`x86_64`）向けのリリースバンドル作成・SHA-256 検証・自動取得（`scripts/prebuilt.py`、`./install.sh --prebuilt` / `--prebuilt-file` / `--from-source`、`curl ... | sh` 単体導入）およびランタイム最小依存チェック（`doctor.py --runtime-only`）を追加。
