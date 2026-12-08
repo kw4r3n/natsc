@@ -1,5 +1,10 @@
 # 変更履歴
 
+## v2026.12.08.2 (2026-12-08)
+
+- **`--systemd-dir` オプションの追加**: `install` / `update` / `uninstall` で systemd ユーザーユニット（`natsc-inference.service` / `natsc-candidate-ui.service`）の書き出し先を明示指定できるようにし、`~/.config/systemd/user/` のシンボリックリンク保護を保ったまま dotfiles 管理下の実体ディレクトリへ配置可能にしました。通常の管理対象ユニット更新時に `.service.bak` を残さないようにしています。
+- **`update` サブコマンド（`./install.sh update` / `make update`）の追加**: 導入オプション（`systemd_dir`、`with_latin`、`with_themes`、`with_candidate_ui`、`with_icons`）を `$XDG_DATA_HOME/natsc/install-state.json` へ記録し、以降の更新およびアンインストール時に引き継げるようにしました（記録が無い既存環境では配置済みファイルから自動推定します）。
+
 ## v2026.12.08.1 (2026-12-08)
 
 - **日本語ライブ変換・日英自動混在・C++ コア修正**: ライブ変換中（`live_conversion()`）のハイライトで日英自動混在判定が崩れる不具合、混在入力の途中無効化による未確定文字列消失、大文字・`live_conversion_delay_msec=0` 時の日本語リプレイ誤変換、同一秒内のユーザー辞書更新取りこぼしを修正。設定 GUI の null 参照・ピクセルフォント対応・`/proc/self/exe` 再起動、辞書 CLI の読み取り専用 `list` 無ロック化、プロンプト NFKC 展開後の 8192 バイト上限調整を実施。
