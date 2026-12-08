@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Copy the CPU inference runtime out of the source tree and write its user unit."""
 
+import hashlib
 import os
 from pathlib import Path
 import shutil
@@ -107,8 +108,9 @@ def install(data_home, config_home, gui_python=None, source_root=None, model_pat
         "Terminal=false\nCategories=Settings;Utility;\n"
     ).encode()
     unit_path = config_home / "systemd/user/natsc-inference.service"
+    unit_hash_path = runtime / "unit.sha256"
     backup_unit = unit_path.with_suffix(".service.bak")
-    for path in (unit_path, desktop_path, settings_path, backup_unit):
+    for path in (unit_path, unit_hash_path, desktop_path, settings_path, backup_unit):
         if path.is_symlink():
             raise RuntimeError(f"Preserving symlink: {path}")
     legacy_units = {
@@ -120,9 +122,26 @@ def install(data_home, config_home, gui_python=None, source_root=None, model_pat
     }
     unit_bytes = unit.encode()
     existing_unit = unit_path.read_bytes() if unit_path.exists() else None
-    if existing_unit is not None and existing_unit != unit_bytes and existing_unit not in legacy_units:
+    managed_unit_hash = unit_hash_path.read_text(encoding="utf-8").strip() if unit_hash_path.is_file() else None
+    matches_managed = (
+        existing_unit is not None
+        and managed_unit_hash is not None
+        and hashlib.sha256(existing_unit).hexdigest() == managed_unit_hash
+    )
+    if (
+        existing_unit is not None
+        and existing_unit != unit_bytes
+        and existing_unit not in legacy_units
+        and not matches_managed
+    ):
         raise RuntimeError(f"Preserving customized service: {unit_path}; update its ExecStart manually")
-    metadata = {unit_path: unit_bytes, desktop_path: desktop_bytes, settings_path: settings_bytes}
+    unit_hash_bytes = (hashlib.sha256(unit_bytes).hexdigest() + "\n").encode()
+    metadata = {
+        unit_path: unit_bytes,
+        unit_hash_path: unit_hash_bytes,
+        desktop_path: desktop_bytes,
+        settings_path: settings_bytes,
+    }
     data_home.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".natsc-install-", dir=data_home) as temporary:
         staging = Path(temporary)

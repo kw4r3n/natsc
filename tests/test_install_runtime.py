@@ -239,6 +239,18 @@ window.close()
         self.assertEqual(unit.with_suffix(".service.bak").read_text(), legacy)
         self.assertEqual(unit.read_text(), generated)
 
+    def test_upgrades_unmodified_managed_unit_when_template_changes(self):
+        runtime, unit = installer.install(self.data, self.config)
+        old_unit = unit.read_text().replace("RestartSec=3", "RestartSec=5")
+        unit.write_text(old_unit)
+        (runtime / "unit.sha256").write_text(hashlib.sha256(old_unit.encode()).hexdigest() + "\n")
+        installer.install(self.data, self.config)
+        self.assertIn("RestartSec=3", unit.read_text())
+        self.assertEqual(
+            (runtime / "unit.sha256").read_text().strip(),
+            hashlib.sha256(unit.read_bytes()).hexdigest(),
+        )
+
     def test_publication_failure_rolls_back_previous_replacements(self):
         runtime, unit = installer.install(self.data, self.config)
         (runtime / "scripts/download_model.py").unlink()
