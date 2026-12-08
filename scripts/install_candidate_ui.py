@@ -40,14 +40,24 @@ def recorded_file(state_home, path, digest):
     return False
 
 
-def install(data_home, config_home, state_home, with_classicui=False, addon_home=None, python_executable="/usr/bin/python3", source_root=None):
+def install(
+    data_home,
+    config_home,
+    state_home,
+    with_classicui=False,
+    addon_home=None,
+    python_executable="/usr/bin/python3",
+    source_root=None,
+    systemd_dir=None,
+):
     addon_home = addon_home or Path.home() / '.local/lib/fcitx5'
     src_root = Path(source_root) if source_root is not None else ROOT
+    unit_dir = (config_home / 'systemd/user') if systemd_dir is None else Path(systemd_dir)
     if not addon_home.is_absolute() or any(c in str(addon_home) for c in '\n\r\0'):
         raise ValueError('Addon path must be absolute and contain no newlines or NUL')
-    for directory in (data_home, config_home, state_home):
+    for directory in (data_home, config_home, state_home, unit_dir):
         if not directory.is_absolute() or any(c in str(directory) for c in '\n\r\0'):
-            raise ValueError('XDG paths must be absolute and contain no newlines or NUL')
+            raise ValueError('XDG and systemd paths must be absolute and contain no newlines or NUL')
     py_path = Path(python_executable)
     if not py_path.is_absolute() or any(c in str(py_path) for c in '\n\r\0'):
         raise ValueError('python_executable must be an absolute path and contain no newlines or NUL')
@@ -69,7 +79,7 @@ def install(data_home, config_home, state_home, with_classicui=False, addon_home
         systemd_python = systemd_argument(py_path)
     files[data_home / 'applications/natsc-candidate-ui.desktop'] = ('[Desktop Entry]\nType=Application\nName=Natsc Candidate Display\nName[ja]=Natsc 候補表示の設定\n'
         + f'{desktop_exec}\nIcon=natsc\nTerminal=false\nCategories=Settings;Utility;\n').encode()
-    unit_path = config_home / 'systemd/user/natsc-candidate-ui.service'
+    unit_path = unit_dir / 'natsc-candidate-ui.service'
     files[unit_path] = (
         '[Unit]\nDescription=Natsc Qt Quick candidate panel\nPartOf=graphical-session.target\nAfter=graphical-session.target\nStartLimitIntervalSec=120\nStartLimitBurst=3\n\n'
         '[Service]\nType=simple\nEnvironment=QT_QPA_PLATFORM=xcb\nEnvironment=QT_IM_MODULE=none\n'

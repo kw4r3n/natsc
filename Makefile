@@ -6,12 +6,15 @@ MOZC = $(CURDIR)/build/mozkey/src
 FLAGS = -c opt --//unix/fcitx5:use_server=False --dynamic_mode=off --copt=-fvisibility=hidden --linkopt=-Wl,--exclude-libs,ALL --linkopt=-Wl,--undefined-version
 RUNTIME_FLAGS = -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DGGML_NATIVE=$(GGML_NATIVE) -DGGML_CUDA=OFF -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_BUILD_SERVER=ON -DLLAMA_BUILD_UI=OFF -DLLAMA_USE_PREBUILT_UI=OFF -DLLAMA_OPENSSL=OFF
 
-.PHONY: doctor install uninstall install-icons install-themes prepare build scorer test smoke runtime runtime-vulkan model lexical test-lexical dictionary test-dictionary test-japanese-learning install-runtime test-gui settings test-full-settings
+.PHONY: doctor install update uninstall install-icons install-themes prepare build scorer test smoke runtime runtime-vulkan model lexical test-lexical dictionary test-dictionary test-japanese-learning install-runtime test-gui settings test-full-settings
 doctor:
 	python3 scripts/doctor.py
 
 install:
 	python3 scripts/install.py
+
+update:
+	python3 scripts/install.py update
 
 uninstall:
 	python3 scripts/install.py uninstall

@@ -50,9 +50,15 @@ def atomic_write(path, data, mode=None):
         pending.unlink(missing_ok=True)
 
 
-def install(data_home, config_home, gui_python=None, source_root=None, model_path=None):
-    if not data_home.is_absolute() or not config_home.is_absolute():
-        raise ValueError("XDG_DATA_HOME and XDG_CONFIG_HOME must be absolute paths")
+def install(data_home, config_home, gui_python=None, source_root=None, model_path=None, systemd_dir=None):
+    unit_dir = (config_home / "systemd/user") if systemd_dir is None else Path(systemd_dir)
+    if not data_home.is_absolute() or not config_home.is_absolute() or not unit_dir.is_absolute():
+        raise ValueError("XDG_DATA_HOME, XDG_CONFIG_HOME, and systemd_dir must be absolute paths")
+    for path in (data_home, config_home, unit_dir):
+        text = str(path)
+        if any(character in text for character in "\n\r\0"):
+            raise ValueError("Path cannot contain newline or NUL characters")
+        text.encode("utf-8")
     service_python = Path(sys.executable)
     if not service_python.is_absolute() or any(character in str(service_python) for character in "\n\r\0"):
         raise ValueError("sys.executable must be an absolute path without newlines or NUL characters")
@@ -107,7 +113,7 @@ def install(data_home, config_home, gui_python=None, source_root=None, model_pat
         f"Exec=/bin/sh -c {desktop_argument('exec \"$1\"')} _ {desktop_argument(runtime / 'bin/natsc_settings')}\nIcon=natsc\n"
         "Terminal=false\nCategories=Settings;Utility;\n"
     ).encode()
-    unit_path = config_home / "systemd/user/natsc-inference.service"
+    unit_path = unit_dir / "natsc-inference.service"
     unit_hash_path = runtime / "unit.sha256"
     backup_unit = unit_path.with_suffix(".service.bak")
     for path in (unit_path, unit_hash_path, desktop_path, settings_path, backup_unit):
@@ -161,7 +167,7 @@ def install(data_home, config_home, gui_python=None, source_root=None, model_pat
                 backups[target] = backup
         for path in metadata:
             path.parent.mkdir(parents=True, exist_ok=True)
-        if existing_unit is not None and existing_unit != unit_bytes:
+        if existing_unit is not None and existing_unit in legacy_units:
             if not backup_unit.exists() and not backup_unit.is_symlink():
                 shutil.copy2(unit_path, backup_unit)
         previous_metadata = {path: path.read_bytes() if path.exists() else None for path in metadata}
