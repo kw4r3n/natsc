@@ -1,4 +1,5 @@
 // Natsc mixed Japanese/English input tests. MIT licensed.
+#include <sqlite3.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -340,6 +341,109 @@ TEST(LearningStoreTest, FailedSaveKeepsOldFileAndMemory) {
   LearningStore reread(file);
   reread.Load();
   EXPECT_EQ(reread.Lookup("sushi"), LearnedLang::kEnglish);
+}
+
+TEST(RomajiTest, RejectsTripleIdenticalConsonants) {
+  for (const std::string& word :
+       {std::string("kkk"), std::string("kkkkka"), std::string(1000, 'k') + "a"}) {
+    const RomajiParse parse = ParseStandardRomaji(word);
+    EXPECT_FALSE(parse.complete) << word.size();
+    EXPECT_FALSE(parse.valid_prefix) << word.size();
+  }
+}
+
+TEST(SessionTest, OnF10IgnoresSpaceOnlyChunkInIdle) {
+  Typist typist;
+  typist.Type("git  ");
+  ASSERT_EQ(typist.session().mode(), MixedSession::Mode::kIdle);
+  ASSERT_EQ(typist.session().chunks().size(), 2u);
+  const auto action = typist.session().OnF10(false);
+  ASSERT_TRUE(action.has_value());
+  EXPECT_EQ(*action, MixedSession::Action::kRedrawEnglish);
+  EXPECT_EQ(typist.session().mode(), MixedSession::Mode::kIdle);
+  EXPECT_FALSE(typist.session().active_forced());
+  EXPECT_EQ(typist.session().EnglishPreedit(), "git ");
+}
+
+TEST(SessionTest, OnCharAfterJapaneseChunkStaysJapanese) {
+  Typist typist;
+  typist.Type("kyouhagoogle");
+  ASSERT_EQ(typist.session().mode(), MixedSession::Mode::kEnglish);
+  for (int i = 0; i < 6; ++i) {
+    typist.session().OnBackspace();
+  }
+  ASSERT_EQ(typist.session().mode(), MixedSession::Mode::kIdle);
+  ASSERT_EQ(typist.session().chunks().size(), 1u);
+  ASSERT_EQ(typist.session().chunks().back().kind, Chunk::Kind::kJapanese);
+  EXPECT_EQ(typist.session().OnChar('d', false), MixedSession::Action::kForwardToMozc);
+  EXPECT_EQ(typist.session().mode(), MixedSession::Mode::kJapanese);
+  EXPECT_EQ(typist.session().active_raw(), "d");
+}
+
+TEST(SessionTest, BackspaceInJapaneseDropsSinglePendingConsonant) {
+  Typist typist;
+  typist.Type("ky");
+  ASSERT_EQ(typist.session().mode(), MixedSession::Mode::kJapanese);
+  typist.session().OnBackspace();
+  EXPECT_EQ(typist.session().mode(), MixedSession::Mode::kJapanese);
+  EXPECT_EQ(typist.session().active_raw(), "k");
+  typist.session().OnBackspace();
+  EXPECT_EQ(typist.session().mode(), MixedSession::Mode::kIdle);
+  EXPECT_EQ(typist.session().active_raw(), "");
+
+  typist.Type("kyosh");
+  typist.session().OnBackspace();
+  EXPECT_EQ(typist.session().mode(), MixedSession::Mode::kJapanese);
+  EXPECT_EQ(typist.session().active_raw(), "kyos");
+}
+
+TEST(LearningStoreTest, LoadPreservesMemoryOnStatError) {
+  TempDirectory directory;
+  const fs::path blocker = directory.path() / "not-a-dir";
+  {
+    std::ofstream out(blocker);
+    out << "x";
+  }
+  // A regular file as a parent component triggers ENOTDIR on symlink_status.
+  const fs::path invalid_child = blocker / "learn.tsv";
+  LearningStore store(invalid_child);
+  EXPECT_FALSE(store.Load());
+
+  const fs::path subdir = directory.path() / "restricted";
+  fs::create_directory(subdir);
+  const fs::path file = subdir / "learn.tsv";
+  LearningStore existing(file);
+  ASSERT_TRUE(existing.Record("sushi", LearnedLang::kEnglish));
+  fs::permissions(subdir, fs::perms::none);
+  const bool loaded = existing.Load();
+  fs::permissions(subdir, fs::perms::owner_all);
+  if (geteuid() != 0) {
+    EXPECT_FALSE(loaded);
+    EXPECT_EQ(existing.Lookup("sushi"), LearnedLang::kEnglish);
+  }
+}
+
+TEST(LexiconTest, HasPrefixFiltersShortLowCountRows) {
+  TempDirectory directory;
+  const fs::path db_path = directory.path() / "en.sqlite3";
+  sqlite3* db = nullptr;
+  ASSERT_EQ(sqlite3_open(db_path.c_str(), &db), SQLITE_OK);
+  ASSERT_EQ(sqlite3_exec(
+                db,
+                "CREATE TABLE words (word TEXT PRIMARY KEY, count INTEGER);"
+                "INSERT INTO words VALUES ('zx', 10), ('qx', 300), ('qzy', 5);",
+                nullptr, nullptr, nullptr),
+            SQLITE_OK);
+  sqlite3_close(db);
+
+  EnglishLexicon lexicon(db_path);
+  EXPECT_EQ(lexicon.WordFrequency("zx"), 0);
+  EXPECT_FALSE(lexicon.HasPrefix("zx"));
+  EXPECT_EQ(lexicon.WordFrequency("qx"), 300);
+  EXPECT_TRUE(lexicon.HasPrefix("qx"));
+  EXPECT_EQ(lexicon.WordFrequency("qzy"), 5);
+  EXPECT_TRUE(lexicon.HasPrefix("qz"));
+  EXPECT_TRUE(lexicon.HasPrefix("qzy"));
 }
 
 }  // namespace

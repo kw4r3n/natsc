@@ -16,7 +16,6 @@
 #include <fcitx/instance.h>
 #include <fcitx-module/testfrontend/testfrontend_public.h>
 
-#include <cassert>
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
@@ -31,8 +30,19 @@
 #define NATSC_SYSTEM_FCITX5_LIBDIR "/usr/lib/fcitx5"
 #endif
 
+namespace {
+void Check(bool condition, const char* expr, int line) {
+  if (!condition) {
+    std::cerr << "Check failed at tests/smoke_fcitx.cc:" << line << ": " << expr << std::endl;
+    std::abort();
+  }
+}
+}  // namespace
+
+#define NATSC_CHECK(expr) Check(static_cast<bool>(expr), #expr, __LINE__)
+
 int main(int argc, char** argv) {
-  assert(argc == 2 || argc == 3);
+  NATSC_CHECK(argc == 2 || argc == 3);
   const bool paper = argc == 3 && std::string(argv[2]) == "--ai-paper";
   const bool paced = argc == 3 && std::string(argv[2]) == "--ai-paced";
   const bool ai = paper || paced || (argc == 3 && std::string(argv[2]) == "--ai");
@@ -43,7 +53,7 @@ int main(int argc, char** argv) {
       {(root / "share/fcitx5").string(), "/usr/share/fcitx5", "/usr/share/fcitx5/testing"});
   std::string profile = (root / "profile-XXXXXX").string();
   const auto* created = mkdtemp(profile.data());
-  assert(created);
+  NATSC_CHECK(created);
   struct ProfileCleanup {
     std::filesystem::path path;
     ~ProfileCleanup() {
@@ -95,18 +105,18 @@ int main(int argc, char** argv) {
     group.setDefaultInputMethod("natsc");
     instance.inputMethodManager().setGroup(std::move(group));
     auto* frontend = instance.addonManager().addon("testfrontend");
-    assert(frontend);
+    NATSC_CHECK(frontend);
     const auto uuid = frontend->call<fcitx::ITestFrontend::createInputContext>("natsc-smoke");
     auto* ic = instance.inputContextManager().findByUUID(uuid);
-    assert(ic);
+    NATSC_CHECK(ic);
     ic->setCapabilityFlags(fcitx::CapabilityFlags(fcitx::CapabilityFlag::Preedit) |
                             fcitx::CapabilityFlag::SurroundingText);
     ic->focusIn();
     instance.setCurrentInputMethod(ic, "natsc", true);
-    assert(instance.inputMethod(ic) == "natsc");
+    NATSC_CHECK(instance.inputMethod(ic) == "natsc");
     if (!ai) {
-      assert(!instance.userInterfaceManager().lookupAction("natsc-tool-add"));
-      assert(!instance.userInterfaceManager().lookupAction("natsc-tool-about"));
+      NATSC_CHECK(!instance.userInterfaceManager().lookupAction("natsc-tool-add"));
+      NATSC_CHECK(!instance.userInterfaceManager().lookupAction("natsc-tool-about"));
       int tool_updates = 0;
       int config_updates = 0;
       int dict_updates = 0;
@@ -114,7 +124,7 @@ int main(int argc, char** argv) {
       std::vector<fcitx::ScopedConnection> connections;
       auto track_update = [&](const char* name, int& count) {
         auto* action = instance.userInterfaceManager().lookupAction(name);
-        assert(action);
+        NATSC_CHECK(action);
         connections.emplace_back(action->connect<fcitx::Action::Update>(
             [&](fcitx::InputContext* updated_ic) {
               if (updated_ic == ic) {
@@ -135,24 +145,24 @@ int main(int argc, char** argv) {
         const int before_dict = dict_updates;
         const int before_mode = mode_updates;
         engine->reloadConfig();
-        assert(tool_updates > before_tool);
-        assert(config_updates > before_config);
-        assert(dict_updates > before_dict);
-        assert(mode_updates > before_mode);
+        NATSC_CHECK(tool_updates > before_tool);
+        NATSC_CHECK(config_updates > before_config);
+        NATSC_CHECK(dict_updates > before_dict);
+        NATSC_CHECK(mode_updates > before_mode);
         for (const auto& [name, japanese, english] : {
             std::tuple{"natsc-mode-alpha_half", "半角英数", "Half ASCII"},
             std::tuple{"natsc-mode-alpha_full", "全角英数", "Full ASCII"}}) {
           auto* action = instance.userInterfaceManager().lookupAction(name);
-          assert(action);
+          NATSC_CHECK(action);
           const std::string expected = std::string(language) == "ja" ? japanese : english;
-          assert(action->shortText(ic) == expected);
+          NATSC_CHECK(action->shortText(ic) == expected);
           action->activate(ic);
           const auto* entry = instance.inputMethodManager().entry("natsc");
-          assert(entry && engine->subMode(*entry, *ic) == expected);
+          NATSC_CHECK(entry && engine->subMode(*entry, *ic) == expected);
         }
       }
       auto* hiragana = instance.userInterfaceManager().lookupAction("natsc-mode-hiragana");
-      assert(hiragana);
+      NATSC_CHECK(hiragana);
       hiragana->activate(ic);
       std::cout << "PASS: ja/en menus match half/full ASCII actions after language reload" << std::endl;
       auto escape = [&] { return frontend->call<fcitx::ITestFrontend::sendKeyEvent>(uuid, fcitx::Key("Escape"), false); };
@@ -162,43 +172,43 @@ int main(int argc, char** argv) {
       option.setValueByPath("EscapeDeactivates", "True");
       engine->setConfig(option);
       frontend->call<fcitx::ITestFrontend::sendKeyEvent>(uuid, fcitx::Key("a"), false);
-      assert(escape() && instance.inputMethod(ic) == "natsc");  // cancels the preedit only
-      assert(!escape() && instance.inputMethod(ic) == "keyboard-us");  // turns off, app still gets Esc
+      NATSC_CHECK(escape() && instance.inputMethod(ic) == "natsc");  // cancels the preedit only
+      NATSC_CHECK(!escape() && instance.inputMethod(ic) == "keyboard-us");  // turns off, app still gets Esc
       instance.activate();  // what the Fcitx trigger key does
-      assert(instance.inputMethod(ic) == "natsc" && mode() == "ひらがな");
+      NATSC_CHECK(instance.inputMethod(ic) == "natsc" && mode() == "ひらがな");
       option.setValueByPath("EscapeDeactivates", "False");
       engine->setConfig(option);
-      assert(!escape() && instance.inputMethod(ic) == "natsc");
+      NATSC_CHECK(!escape() && instance.inputMethod(ic) == "natsc");
       std::cout << "PASS: Escape turns the input method off only when enabled and idle" << std::endl;
       const auto base_flags = ic->capabilityFlags();
       for (char ch : std::string("kyou")) {
-        assert(frontend->call<fcitx::ITestFrontend::sendKeyEvent>(
+        NATSC_CHECK(frontend->call<fcitx::ITestFrontend::sendKeyEvent>(
             uuid, fcitx::Key(std::string(1, ch)), false));
         frontend->call<fcitx::ITestFrontend::sendKeyEvent>(
             uuid, fcitx::Key(std::string(1, ch)), true);
       }
-      assert(frontend->call<fcitx::ITestFrontend::sendKeyEvent>(
+      NATSC_CHECK(frontend->call<fcitx::ITestFrontend::sendKeyEvent>(
           uuid, fcitx::Key("space"), false));
       frontend->call<fcitx::ITestFrontend::sendKeyEvent>(
           uuid, fcitx::Key("space"), true);
       if (!ic->inputPanel().candidateList()) {
-        assert(frontend->call<fcitx::ITestFrontend::sendKeyEvent>(
+        NATSC_CHECK(frontend->call<fcitx::ITestFrontend::sendKeyEvent>(
             uuid, fcitx::Key("space"), false));
         frontend->call<fcitx::ITestFrontend::sendKeyEvent>(
             uuid, fcitx::Key("space"), true);
       }
       auto stale_candidates = ic->inputPanel().candidateList();
-      assert(!ic->inputPanel().clientPreedit().empty() && stale_candidates &&
+      NATSC_CHECK(!ic->inputPanel().clientPreedit().empty() && stale_candidates &&
              stale_candidates->size() > 0);
       ic->setCapabilityFlags(base_flags | fcitx::CapabilityFlag::Sensitive);
-      assert(ic->inputPanel().clientPreedit().empty());
-      assert(!ic->inputPanel().candidateList());
+      NATSC_CHECK(ic->inputPanel().clientPreedit().empty());
+      NATSC_CHECK(!ic->inputPanel().candidateList());
       stale_candidates->candidate(0).select(ic);
-      assert(ic->inputPanel().clientPreedit().empty());
-      assert(!ic->inputPanel().candidateList());
-      assert(!frontend->call<fcitx::ITestFrontend::sendKeyEvent>(
+      NATSC_CHECK(ic->inputPanel().clientPreedit().empty());
+      NATSC_CHECK(!ic->inputPanel().candidateList());
+      NATSC_CHECK(!frontend->call<fcitx::ITestFrontend::sendKeyEvent>(
           uuid, fcitx::Key("a"), false));
-      assert(ic->inputPanel().clientPreedit().empty());
+      NATSC_CHECK(ic->inputPanel().clientPreedit().empty());
       ic->setCapabilityFlags(base_flags);
       std::cout << "PASS: dynamic Sensitive capability transition resets composition and blocks selection" << std::endl;
 
@@ -207,12 +217,12 @@ int main(int argc, char** argv) {
           const fcitx::Key key = (ch == ' ')
               ? fcitx::Key("space")
               : fcitx::Key(static_cast<fcitx::KeySym>(static_cast<unsigned char>(ch)));
-          assert(frontend->call<fcitx::ITestFrontend::sendKeyEvent>(uuid, key, false));
+          NATSC_CHECK(frontend->call<fcitx::ITestFrontend::sendKeyEvent>(uuid, key, false));
           frontend->call<fcitx::ITestFrontend::sendKeyEvent>(uuid, key, true);
         }
       };
       auto send_special = [&](const char* key_name) {
-        assert(frontend->call<fcitx::ITestFrontend::sendKeyEvent>(
+        NATSC_CHECK(frontend->call<fcitx::ITestFrontend::sendKeyEvent>(
             uuid, fcitx::Key(key_name), false));
         frontend->call<fcitx::ITestFrontend::sendKeyEvent>(
             uuid, fcitx::Key(key_name), true);
@@ -227,56 +237,56 @@ int main(int argc, char** argv) {
       send_ascii_text("kyouhagoogledekensaku");
       send_special("space");
       const auto mixed_preedit = ic->inputPanel().clientPreedit().toString();
-      assert(mixed_preedit == "今日はgoogleで検索");
+      NATSC_CHECK(mixed_preedit == "今日はgoogleで検索");
       frontend->call<fcitx::ITestFrontend::pushCommitExpectation>(mixed_preedit);
       send_special("Return");
-      assert(ic->inputPanel().clientPreedit().empty());
+      NATSC_CHECK(ic->inputPanel().clientPreedit().empty());
 
       // 2. English sentence
       send_ascii_text("I want to go to the park");
-      assert(ic->inputPanel().clientPreedit().toString() == "I want to go to the park");
+      NATSC_CHECK(ic->inputPanel().clientPreedit().toString() == "I want to go to the park");
       frontend->call<fcitx::ITestFrontend::pushCommitExpectation>("I want to go to the park");
       send_special("Return");
-      assert(ic->inputPanel().clientPreedit().empty());
+      NATSC_CHECK(ic->inputPanel().clientPreedit().empty());
 
       // 3. F10 forces English and learns it across compositions
       send_ascii_text("sushi");
       send_special("F10");
-      assert(ic->inputPanel().clientPreedit().toString() == "sushi");
+      NATSC_CHECK(ic->inputPanel().clientPreedit().toString() == "sushi");
       frontend->call<fcitx::ITestFrontend::pushCommitExpectation>("sushi");
       send_special("Return");
-      assert(ic->inputPanel().clientPreedit().empty());
-      assert(read_learning_file().find("sushi\tEN\n") != std::string::npos);
+      NATSC_CHECK(ic->inputPanel().clientPreedit().empty());
+      NATSC_CHECK(read_learning_file().find("sushi\tEN\n") != std::string::npos);
 
       send_ascii_text("kyouhasushi");
-      assert(ic->inputPanel().clientPreedit().toString() == "今日はsushi");
+      NATSC_CHECK(ic->inputPanel().clientPreedit().toString() == "今日はsushi");
       frontend->call<fcitx::ITestFrontend::pushCommitExpectation>("今日はsushi");
       send_special("Return");
-      assert(ic->inputPanel().clientPreedit().empty());
+      NATSC_CHECK(ic->inputPanel().clientPreedit().empty());
 
       // 4. F6 overrides back to Japanese and persists learning
       send_ascii_text("sushi");
-      assert(ic->inputPanel().clientPreedit().toString() == "sushi");
+      NATSC_CHECK(ic->inputPanel().clientPreedit().toString() == "sushi");
       send_special("F6");
-      assert(ic->inputPanel().clientPreedit().toString() == "すし");
+      NATSC_CHECK(ic->inputPanel().clientPreedit().toString() == "すし");
       frontend->call<fcitx::ITestFrontend::pushCommitExpectation>("すし");
       send_special("Return");
-      assert(ic->inputPanel().clientPreedit().empty());
-      assert(read_learning_file().find("sushi\tJA\n") != std::string::npos);
+      NATSC_CHECK(ic->inputPanel().clientPreedit().empty());
+      NATSC_CHECK(read_learning_file().find("sushi\tJA\n") != std::string::npos);
 
       send_ascii_text("sushi");
-      assert(ic->inputPanel().clientPreedit().toString() == "すし");
+      NATSC_CHECK(ic->inputPanel().clientPreedit().toString() == "すし");
       frontend->call<fcitx::ITestFrontend::pushCommitExpectation>("すし");
       send_special("Return");
-      assert(ic->inputPanel().clientPreedit().empty());
+      NATSC_CHECK(ic->inputPanel().clientPreedit().empty());
 
       // 5. Escape discards F10 without writing to learning store
       send_ascii_text("ramen");
       send_special("F10");
-      assert(ic->inputPanel().clientPreedit().toString() == "ramen");
+      NATSC_CHECK(ic->inputPanel().clientPreedit().toString() == "ramen");
       send_special("Escape");
-      assert(ic->inputPanel().clientPreedit().empty());
-      assert(read_learning_file().find("ramen") == std::string::npos);
+      NATSC_CHECK(ic->inputPanel().clientPreedit().empty());
+      NATSC_CHECK(read_learning_file().find("ramen") == std::string::npos);
       std::cout << "PASS: auto-mixed Japanese/English input and F10/F6 learning" << std::endl;
     }
     if (ai) {
@@ -312,14 +322,14 @@ int main(int argc, char** argv) {
         [&, frontend, uuid, ic](fcitx::EventSourceTime*, uint64_t) {
           const auto visible = ic->inputPanel().clientPreedit().toString();
           std::cout << "live preedit: " << visible << std::endl;
-          assert(visible == (paper ? "紙を切る" : ai ? "廃車" : "今日は"));
+          NATSC_CHECK(visible == (paper ? "紙を切る" : ai ? "廃車" : "今日は"));
           if (ai) {
-            assert(!before_ai.empty() && before_ai != visible);
-            assert(correction_elapsed_ms >= 0);
+            NATSC_CHECK(!before_ai.empty() && before_ai != visible);
+            NATSC_CHECK(correction_elapsed_ms >= 0);
           }
           frontend->call<fcitx::ITestFrontend::pushCommitExpectation>(visible);
           frontend->call<fcitx::ITestFrontend::sendKeyEvent>(uuid, fcitx::Key("Return"), false);
-          assert(ic->inputPanel().clientPreedit().empty());
+          NATSC_CHECK(ic->inputPanel().clientPreedit().empty());
           for (char ch : std::string("ashita")) {
             frontend->call<fcitx::ITestFrontend::sendKeyEvent>(uuid, fcitx::Key(std::string(1, ch)), false);
           }
@@ -329,7 +339,7 @@ int main(int argc, char** argv) {
           unfocused = instance.eventLoop().addTimeEvent(CLOCK_MONOTONIC,
               fcitx::now(CLOCK_MONOTONIC) + 600000, 0,
               [&, frontend, uuid, ic](fcitx::EventSourceTime*, uint64_t) {
-                assert(ic->inputPanel().clientPreedit().empty());
+                NATSC_CHECK(ic->inputPanel().clientPreedit().empty());
                 frontend->call<fcitx::ITestFrontend::destroyInputContext>(uuid);
                 std::cout << "commit and focus cancellation: OK" << std::endl;
                 completed = true;
@@ -343,6 +353,6 @@ int main(int argc, char** argv) {
       fcitx::now(CLOCK_MONOTONIC) + 15000000, 0,
       [](fcitx::EventSourceTime*, uint64_t) { std::abort(); return false; });
   const int result = instance.exec();
-  assert(completed);
+  NATSC_CHECK(completed);
   return result;
 }

@@ -377,14 +377,21 @@ private:
         fallbackContext_ = {};
         if (auto *tray = notificationitem()) tray->call<fcitx::INotificationItem::enable>();
     }
+    static bool hasVisiblePanel(const fcitx::InputPanel &panel) {
+        const auto list = panel.candidateList();
+        return (list && !list->empty()) || !panel.preedit().empty() || !panel.auxUp().empty() || !panel.auxDown().empty();
+    }
     void updateFallback(fcitx::UserInterfaceComponent component, fcitx::InputContext *ic) {
         if (auto *fallback = classicui()) {
             auto *ui = static_cast<fcitx::UserInterface *>(fallback);
-            if (component == fcitx::UserInterfaceComponent::InputPanel && !fallbackUsed_) {
-                ui->resume();
-                fallbackUsed_ = true;
+            if (component == fcitx::UserInterfaceComponent::InputPanel) {
+                if (!fallbackUsed_) {
+                    if (!hasVisiblePanel(ic->inputPanel())) return;
+                    ui->resume();
+                    fallbackUsed_ = true;
+                }
+                fallbackContext_ = ic->watch();
             }
-            if (component == fcitx::UserInterfaceComponent::InputPanel) fallbackContext_ = ic->watch();
             ui->update(component, ic);
         }
     }

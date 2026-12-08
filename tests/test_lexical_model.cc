@@ -93,6 +93,7 @@ int main(int argc, char** argv) {
     Check(model.Predict({"we", "write"}, "") == std::vector<std::string>{"code"}, "different context changes prediction");
     Check(model.Predict({"unknown", "read"}, "bo") == std::vector<std::string>{"books"}, "bigram backoff and partial next word");
     Check(model.Predict({}, "").empty(), "no fabricated contextless prediction");
+    Check(model.Predict({"we", "read"}, std::string("\xff", 1)).empty(), "malformed UTF8 prefix returns no predictions");
     Check(model.Correct("tű").empty(), "2-codepoint multi-byte input skipped by Correct");
     Check(model.Correct("tu\u030b").empty(), "decomposed 2-codepoint input skipped by Correct");
     Check(model.Correct(std::string(65, 'a')).empty(), "over-64-byte input skipped by Correct");

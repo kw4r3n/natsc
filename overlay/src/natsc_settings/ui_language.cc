@@ -87,6 +87,14 @@ QPalette ReadablePalette(QPalette palette) {
   }
   return palette;
 }
+QFont AdjustFontSize(QFont font, double delta) {
+  if (font.pointSizeF() > 0) {
+    font.setPointSizeF(font.pointSizeF() + delta);
+  } else if (font.pixelSize() > 0) {
+    font.setPixelSize(std::max(1, font.pixelSize() + static_cast<int>(std::lround(delta))));
+  }
+  return font;
+}
 }
 
 void InitializeUiLanguage() {
@@ -99,23 +107,22 @@ void AddUiLanguageSelector(QDialog& dialog) {
   InitializeAppearanceResources();
   // QSS resolves palette() against the application palette for child widgets.
   QApplication::setPalette(ReadablePalette(QApplication::palette()));
-  auto body_font = dialog.font();
-  body_font.setPointSizeF(body_font.pointSizeF() + 1);
-  dialog.setFont(body_font);
+  dialog.setFont(AdjustFontSize(dialog.font(), 1));
   QFile appearance(":/natsc/appearance.qss");
   if (appearance.open(QIODevice::ReadOnly)) {
     dialog.setStyleSheet(QString::fromUtf8(appearance.readAll()));
   }
   auto* layout = qobject_cast<QVBoxLayout*>(dialog.layout());
-  layout->setContentsMargins(24, 20, 24, 20);
-  layout->setSpacing(16);
-  auto* title = new QLabel(Text("Natsc 設定", "Natsc Settings"), &dialog);
-  title->setObjectName("natscTitle");
-  auto title_font = title->font();
-  title_font.setPointSizeF(title_font.pointSizeF() + 6);
-  title_font.setBold(true);
-  title->setFont(title_font);
-  layout->insertWidget(0, title);
+  if (layout) {
+    layout->setContentsMargins(24, 20, 24, 20);
+    layout->setSpacing(16);
+    auto* title = new QLabel(Text("Natsc 設定", "Natsc Settings"), &dialog);
+    title->setObjectName("natscTitle");
+    auto title_font = AdjustFontSize(title->font(), 6);
+    title_font.setBold(true);
+    title->setFont(title_font);
+    layout->insertWidget(0, title);
+  }
   if (auto* tabs = dialog.findChild<QTabWidget*>("configDialogTabWidget")) {
     auto* foreign = new QWidget;
     foreign->setObjectName("natscForeignTab");
@@ -160,6 +167,7 @@ void AddUiLanguageSelector(QDialog& dialog) {
     tabs->addTab(foreign, Text("外国語", "Languages"));
     for (int index = 0; index < tabs->count(); ++index) {
       auto* page = tabs->widget(index);
+      if (!page || !page->layout()) continue;
       page->layout()->setContentsMargins(16, 12, 16, 12);
       if (!page->findChild<QScrollArea*>()) {
         auto* content = new QWidget;
@@ -189,6 +197,7 @@ void AddUiLanguageSelector(QDialog& dialog) {
       choices->setContentsMargins(24, 0, 0, 0);
       for (int index = 0; index < names.size(); ++index) {
         auto* control = dialog.findChild<QCheckBox*>(names[index]);
+        if (!control) continue;
         grid->removeWidget(control);
         if (index == 0) punctuation->addWidget(control);
         else choices->addWidget(control);
@@ -201,8 +210,10 @@ void AddUiLanguageSelector(QDialog& dialog) {
       delete spacer;
     }
     grid->addLayout(punctuation, 0, 0, 3, 8);
-    for (auto* label : grid->parentWidget()->findChildren<QLabel*>()) {
-      label->setWordWrap(true);
+    if (auto* parent = grid->parentWidget()) {
+      for (auto* label : parent->findChildren<QLabel*>()) {
+        label->setWordWrap(true);
+      }
     }
   }
   for (auto* frame : dialog.findChildren<QFrame*>()) {
@@ -214,6 +225,7 @@ void AddUiLanguageSelector(QDialog& dialog) {
       }
     }
   }
+  if (!layout) return;
   auto* design_row = new QHBoxLayout;
   design_row->addWidget(new QLabel(Text("候補ウィンドウ（即時保存）", "Candidate window (saved immediately)")));
   auto* design = new QComboBox(&dialog);
@@ -225,7 +237,7 @@ void AddUiLanguageSelector(QDialog& dialog) {
   design->setCurrentIndex(design_settings.value("Candidate/QtQuick", "true").toString() == "true" ? 0 : 1);
   design_row->addWidget(design);
   design_row->addStretch();
-  layout->insertLayout(layout->count() - 1, design_row);
+  layout->insertLayout(std::max(0, layout->count() - 1), design_row);
   QObject::connect(design, &QComboBox::currentIndexChanged, &dialog, [&, design](int index) {
     if (!SaveAddonChoice(dialog, "Candidate/QtQuick", index == 0, "natscquick")) {
       const QSignalBlocker blocker(design);
@@ -244,12 +256,13 @@ void AddUiLanguageSelector(QDialog& dialog) {
   language->setCurrentIndex(language->findData(previous));
   row->addWidget(language);
   row->addStretch();
-  layout->insertLayout(layout->count() - 1, row);
+  layout->insertLayout(std::max(0, layout->count() - 1), row);
   QObject::connect(language, &QComboBox::currentIndexChanged, &dialog, [&, language, previous] {
     const QSignalBlocker blocker(language);
     const auto choice = language->currentData().toString();
     auto* buttons = dialog.findChild<QDialogButtonBox*>("configDialogButtonBox");
-    if (buttons && buttons->button(QDialogButtonBox::Apply)->isEnabled() &&
+    auto* apply_button = buttons ? buttons->button(QDialogButtonBox::Apply) : nullptr;
+    if (apply_button && apply_button->isEnabled() &&
         QMessageBox::question(&dialog, Text("表示言語", "Display language"),
           Text("表示言語を変更すると画面が開き直されます。未保存の変更を破棄しますか？", "Changing the language reopens this window. Discard unsaved changes?"),
           QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes) {

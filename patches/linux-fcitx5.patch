@@ -142,7 +142,7 @@ diff --git a/src/unix/fcitx5/mozc_direct_client.cc b/src/unix/fcitx5/mozc_direct
  #include "protocol/commands.pb.h"
  #include "protocol/config.pb.h"
  #include "session/key_info_util.h"
-@@ -24,19 +28,82 @@
+@@ -24,19 +28,77 @@
  
  namespace {
  
@@ -210,15 +210,10 @@ diff --git a/src/unix/fcitx5/mozc_direct_client.cc b/src/unix/fcitx5/mozc_direct
 +    // Reload only the dictionary so failed history saves cannot discard learning.
 +    bool reloaded = false;
 +    if (written.has_value()) {
-+      if (!previous_write.has_value()) {
-+        session.dictionary.WaitForReloader();
-+        mozc::UserDictionaryStorage storage(dictionary.string());
-+        if (storage.Load().ok()) {
-+          reloaded = session.dictionary.Load(storage.GetProto());
-+        }
-+      } else if (session.dictionary.Reload()) {
-+        session.dictionary.WaitForReloader();
-+        reloaded = true;
++      session.dictionary.WaitForReloader();
++      mozc::UserDictionaryStorage storage(dictionary.string());
++      if (storage.Load().ok()) {
++        reloaded = session.dictionary.Load(storage.GetProto());
 +      }
 +    } else {
 +      session.dictionary.WaitForReloader();
@@ -507,7 +502,15 @@ index 9d937b9..6260e2c 100644
    auto oldMode = composition_mode_;
    ClearAll();
    const bool consumed = engine_->parser()->ParseResponse(raw_response, ic_);
-@@ -474,6 +478,43 @@ MozcClientInterface* MozcState::GetClient() const {
+@@ -383,6 +391,7 @@ void MozcState::SetCompositionMode(mozc::commands::CompositionMode mode,
+ }
+ 
+ void MozcState::SendCompositionMode(mozc::commands::CompositionMode mode) {
++  CancelCallback();
+   // Send the SWITCH_COMPOSITION_MODE command.
+   std::string error;
+   mozc::commands::Output raw_response;
+@@ -474,6 +479,43 @@ MozcClientInterface* MozcState::GetClient() const {
    return client_.get();
  }
  
@@ -608,7 +611,7 @@ index 58a8c42..ff6a7ae 100644
  
  #if !defined(_WIN32)
  #include <sys/un.h>
-@@ -16,9 +18,22 @@ namespace zenz {
+@@ -16,9 +18,26 @@ namespace zenz {
  std::string GetZenzUnixSocketDirectory() {
  #if defined(_WIN32)
    return "";
@@ -620,7 +623,11 @@ index 58a8c42..ff6a7ae 100644
 +    while (dir.size() > 1 && dir.back() == '/') {
 +      dir.remove_suffix(1);
 +    }
-+    return dir == "/" ? "/natsc" : absl::StrCat(dir, "/natsc");
++    const std::string candidate =
++        dir == "/" ? "/natsc" : absl::StrCat(dir, "/natsc");
++    if (IsValidZenzUnixSocketPath(absl::StrCat(candidate, "/scorer.sock"))) {
++      return candidate;
++    }
 +  }
 +  return absl::StrCat("/tmp/natsc_zenz_",
 +                     static_cast<uint64_t>(::geteuid()));
@@ -647,7 +654,7 @@ diff --git a/src/zenz/zenz_unix_socket_path_test.cc b/src/zenz/zenz_unix_socket_
  #include "testing/gunit.h"
  
  namespace mozc {
-@@ -34,6 +40,51 @@ TEST(ZenzUnixSocketPathTest, IsDeterministicWithinProcess) {
+@@ -34,6 +40,55 @@ TEST(ZenzUnixSocketPathTest, IsDeterministicWithinProcess) {
    EXPECT_EQ(GetZenzUnixSocketDirectory(), GetZenzUnixSocketDirectory());
    EXPECT_EQ(GetZenzUnixSocketPath(), GetZenzUnixSocketPath());
  }
@@ -694,6 +701,10 @@ diff --git a/src/zenz/zenz_unix_socket_path_test.cc b/src/zenz/zenz_unix_socket_
 +  ::setenv("XDG_RUNTIME_DIR", "/", 1);
 +  EXPECT_EQ(GetZenzUnixSocketDirectory(), "/natsc");
 +  EXPECT_EQ(GetZenzUnixSocketPath(), "/natsc/scorer.sock");
++  const std::string too_long = "/" + std::string(120, 'a');
++  ::setenv("XDG_RUNTIME_DIR", too_long.c_str(), 1);
++  EXPECT_EQ(GetZenzUnixSocketDirectory(), fallback);
++  EXPECT_EQ(GetZenzUnixSocketPath(), fallback + "/scorer.sock");
 +}
 +#endif  // __linux__
  

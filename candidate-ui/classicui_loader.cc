@@ -19,13 +19,22 @@ fcitx::AddonFactory *factory() {
             library = std::filesystem::path(info.dli_fname).parent_path() / "libnatsc-classicui.so";
     }
     // Keep the library loaded for the lifetime of its factory and addon instances.
+    auto resolve = [](void *handle) -> fcitx::AddonFactory *(*)() {
+        return handle ? reinterpret_cast<fcitx::AddonFactory *(*)()>(
+            dlsym(handle, "fcitx_addon_factory_instance_classicui")) : nullptr;
+    };
     void *handle = dlopen(library.c_str(), RTLD_NOW | RTLD_LOCAL);
-    if (!handle && library != NATSC_SYSTEM_CLASSICUI)
+    auto getFactory = resolve(handle);
+    if (!getFactory && library != NATSC_SYSTEM_CLASSICUI) {
+        if (handle) dlclose(handle);
         handle = dlopen(NATSC_SYSTEM_CLASSICUI, RTLD_NOW | RTLD_LOCAL);
-    if (!handle) return nullptr;
-    auto getFactory = reinterpret_cast<fcitx::AddonFactory *(*)()>(
-        dlsym(handle, "fcitx_addon_factory_instance_classicui"));
-    return getFactory ? getFactory() : nullptr;
+        getFactory = resolve(handle);
+    }
+    if (!getFactory) {
+        if (handle) dlclose(handle);
+        return nullptr;
+    }
+    return getFactory();
 }
 }
 

@@ -11,13 +11,26 @@ from install_runtime import atomic_write, desktop_argument, systemd_argument
 
 ROOT = Path(__file__).resolve().parents[1]
 CLASSICUI_METADATA = Path('/usr/share/fcitx5/addon/classicui.conf')
+CANDIDATE_UI_FILES = ('panel.py', 'CandidatePanel.qml', 'anchor.js', 'appearance.py', 'settings.py', 'offscreen_scene.py')
+
+
+def validate_artifacts(source_root=None):
+    src_root = Path(source_root) if source_root is not None else ROOT
+    required = [
+        *(src_root / 'candidate-ui' / name for name in CANDIDATE_UI_FILES),
+        src_root / 'candidate-ui/natscquick.conf',
+        src_root / 'build/candidate-ui/libnatscquick.so',
+    ]
+    for path in required:
+        if not path.is_file():
+            raise RuntimeError(f'Missing candidate-ui artifact: {path}; run make candidate-ui first.')
 
 
 def recorded_file(state_home, path, digest):
     # Backup manifests precede publication, including an interrupted first install.
     for manifest in (state_home / 'natsc/backups').glob('qtquick-*/manifest.json'):
         try:
-            records = json.loads(manifest.read_text())
+            records = json.loads(manifest.read_text(encoding='utf-8'))
         except (OSError, ValueError):
             continue
         if isinstance(records, list) and any(isinstance(record, dict)
@@ -40,9 +53,9 @@ def install(data_home, config_home, state_home, with_classicui=False, addon_home
         raise ValueError('python_executable must be an absolute path and contain no newlines or NUL')
     runtime = data_home / 'natsc/candidate-ui'
     files = {runtime / name: (src_root / 'candidate-ui' / name).read_bytes()
-             for name in ('panel.py', 'CandidatePanel.qml', 'anchor.js', 'appearance.py', 'settings.py', 'offscreen_scene.py')}
+             for name in CANDIDATE_UI_FILES}
     files[runtime / 'libnatscquick.so'] = (src_root / 'build/candidate-ui/libnatscquick.so').read_bytes()
-    metadata = (src_root / 'candidate-ui/natscquick.conf').read_text().replace('Library=libnatscquick', f'Library={runtime}/libnatscquick')
+    metadata = (src_root / 'candidate-ui/natscquick.conf').read_text(encoding='utf-8').replace('Library=libnatscquick', f'Library={runtime}/libnatscquick')
     files[data_home / 'fcitx5/addon/natscquick.conf'] = metadata.encode()
     argument = systemd_argument(runtime / 'panel.py')
     if str(py_path) == '/usr/bin/python3':
@@ -66,11 +79,11 @@ def install(data_home, config_home, state_home, with_classicui=False, addon_home
     ).encode()
     if with_classicui:
         provenance_path = src_root / 'build/candidate-ui/classicui-provenance.json'
-        provenance = json.loads(provenance_path.read_text())
+        provenance = json.loads(provenance_path.read_text(encoding='utf-8'))
         classic = (src_root / 'build/candidate-ui/libnatsc-classicui.so').read_bytes()
         loader = (src_root / 'build/candidate-ui/libnatsc-classicui-loader.so').read_bytes()
         patch = (src_root / 'candidate-ui/patches/fcitx5-5.1.23-foreign-surface.patch').read_bytes()
-        metadata = CLASSICUI_METADATA.read_text()
+        metadata = CLASSICUI_METADATA.read_text(encoding='utf-8')
         config = configparser.ConfigParser(interpolation=None)
         config.read_string(metadata)
         if (provenance.get('version') != '5.1.23'
@@ -88,7 +101,7 @@ def install(data_home, config_home, state_home, with_classicui=False, addon_home
         if installed_path.is_symlink():
             raise RuntimeError(f'Preserving symlink: {installed_path}')
         try:
-            owned = json.loads(installed_path.read_text()) if installed_path.exists() else {}
+            owned = json.loads(installed_path.read_text(encoding='utf-8')) if installed_path.exists() else {}
         except (OSError, ValueError):
             owned = {}
         if not isinstance(owned, dict):
@@ -118,18 +131,19 @@ def install(data_home, config_home, state_home, with_classicui=False, addon_home
     for path in files:
         if path.is_symlink():
             raise RuntimeError(f'Preserving symlink: {path}')
-        previous[path] = path.read_bytes() if path.exists() else None
+        previous[path] = (path.read_bytes(), path.stat().st_mode & 0o777) if path.exists() else None
     backup = state_home / 'natsc/backups' / ('qtquick-' + datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S%fZ'))
     backup.mkdir(parents=True, mode=0o700)
     manifest = []
     for index, (path, data) in enumerate(files.items()):
-        old = previous[path]
+        old_entry = previous[path]
+        old = old_entry[0] if old_entry is not None else None
         if old is not None:
             (backup / str(index)).write_bytes(old)
         manifest.append({'path': str(path), 'backup': str(index) if old is not None else None,
                          'before_sha256': hashlib.sha256(old).hexdigest() if old is not None else None,
                          'after_sha256': hashlib.sha256(data).hexdigest() if data is not None else None})
-    (backup / 'manifest.json').write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + '\n')
+    (backup / 'manifest.json').write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
     published = []
     try:
         for path, data in files.items():
@@ -143,7 +157,10 @@ def install(data_home, config_home, state_home, with_classicui=False, addon_home
             if previous[path] is None:
                 path.unlink(missing_ok=True)
             else:
-                atomic_write(path, previous[path])
+                atomic_write(path, previous[path][0])
+                default_mode = 0o755 if path.suffix == '.so' else 0o644
+                if previous[path][1] != default_mode:
+                    path.chmod(previous[path][1])
         raise
     return runtime, unit_path, backup
 

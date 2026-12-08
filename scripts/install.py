@@ -29,6 +29,16 @@ ROOT = SCRIPT_DIR.parent
 ICON_NAMES = ("natsc", "natsc-latin")
 ICON_SIZES = (16, 32, 48, 128, 256)
 LATIN_LANGS = ("en", "fr", "de", "hu")
+PYSIDE6_SPEC = "PySide6-Essentials>=6.7,<6.13"
+
+
+def _default_python_executable():
+    if sys.prefix != sys.base_prefix:
+        base_py = Path(sys.base_prefix) / "bin" / "python3"
+        if base_py.is_file() and os.access(base_py, os.X_OK):
+            return str(base_py)
+        return shutil.which("python3") or sys.executable
+    return sys.executable or shutil.which("python3") or "/usr/bin/python3"
 
 
 def resolve_xdg_paths(environ=None):
@@ -253,23 +263,28 @@ def _confirm(prompt, default=False):
     return answer in ("y", "yes")
 
 
-def _install_distro_packages(distro, install_cmd, auto_yes=False):
+def _install_distro_packages(distro, install_cmd, auto_yes=False, *, refresh_report=None):
     cmd = list(install_cmd)
     env = os.environ.copy()
-    if distro == "debian" and cmd[:3] == ["sudo", "apt", "install"]:
+    if distro == "debian":
         env["DEBIAN_FRONTEND"] = "noninteractive"
         subprocess.run(["sudo", "apt", "update"], env=env, check=True)
-        if auto_yes and "-y" not in cmd:
-            cmd = [*cmd[:3], "-y", *cmd[3:]]
-    elif distro == "arch" and auto_yes and "--noconfirm" not in cmd:
-        cmd = [*cmd[:4], "--noconfirm", *cmd[4:]]
-    elif distro == "fedora" and auto_yes and "-y" not in cmd:
-        cmd = [*cmd[:3], "-y", *cmd[3:]]
-    elif distro == "opensuse" and auto_yes and "--non-interactive" not in cmd:
-        if cmd[:2] == ["sudo", "zypper"]:
-            cmd = ["sudo", "zypper", "--non-interactive", *cmd[2:]]
-        elif cmd[:1] == ["zypper"]:
-            cmd = ["zypper", "--non-interactive", *cmd[1:]]
+        if refresh_report is not None:
+            refreshed = refresh_report()
+            refreshed_cmd = refreshed.get("install_command")
+            if not refreshed_cmd:
+                return
+            cmd = list(refreshed_cmd)
+    prefix = doctor.DISTRO_CMD_PREFIX.get(distro)
+    non_interactive_prefix = doctor.DISTRO_NONINTERACTIVE_PREFIX.get(distro)
+    if (
+        auto_yes
+        and prefix
+        and non_interactive_prefix
+        and cmd[: len(non_interactive_prefix)] != non_interactive_prefix
+        and cmd[: len(prefix)] == prefix
+    ):
+        cmd = [*non_interactive_prefix, *cmd[len(prefix) :]]
     subprocess.run(cmd, env=env, check=True)
 
 
@@ -280,7 +295,7 @@ def _system_has_pyside6():
     )
 
 
-def _ensure_pyside6_venv(data_home):
+def _existing_pyside6_venv(data_home):
     venv_dir = data_home / "natsc/venv"
     venv_python = venv_dir / "bin/python3"
     if venv_dir.is_symlink() or venv_python.parent.is_symlink():
@@ -290,6 +305,16 @@ def _ensure_pyside6_venv(data_home):
         doctor._venv_python_module_exists(venv_python, mod) for mod in required_modules
     ):
         return str(venv_python)
+    return None
+
+
+def _ensure_pyside6_venv(data_home):
+    existing = _existing_pyside6_venv(data_home)
+    if existing is not None:
+        return existing
+    venv_dir = data_home / "natsc/venv"
+    venv_python = venv_dir / "bin/python3"
+    required_modules = ("PySide6", "PySide6.QtQuick", "PySide6.QtWidgets", "PySide6.QtDBus")
     if not venv_python.is_file():
         venv_dir.parent.mkdir(parents=True, exist_ok=True)
         subprocess.run(
@@ -297,7 +322,7 @@ def _ensure_pyside6_venv(data_home):
             check=True,
         )
     subprocess.run(
-        [str(venv_python), "-m", "pip", "install", "--upgrade", "PySide6-Essentials"],
+        [str(venv_python), "-m", "pip", "install", "--upgrade", PYSIDE6_SPEC],
         check=True,
     )
     if not all(doctor._venv_python_module_exists(venv_python, mod) for mod in required_modules):
@@ -362,11 +387,15 @@ def _ensure_dependencies_and_gui_python(
     auto_yes,
     effective_interactive,
 ):
-    report = doctor.check_all(
-        require_candidate_ui=with_candidate_ui,
-        require_latin=with_latin,
-        runtime_only=runtime_only,
-    )
+    def run_check():
+        return doctor.check_all(
+            require_candidate_ui=with_candidate_ui,
+            require_latin=with_latin,
+            runtime_only=runtime_only,
+            non_interactive=auto_yes,
+        )
+
+    report = run_check()
     if not report["ok"]:
         print(doctor.format_report(report), file=sys.stderr)
         install_cmd = report.get("install_command")
@@ -380,20 +409,38 @@ def _ensure_dependencies_and_gui_python(
                 )
             )
             if should_install:
-                _install_distro_packages(report["distro"], install_cmd, auto_yes=auto_yes)
-                report = doctor.check_all(
-                    require_candidate_ui=with_candidate_ui,
-                    require_latin=with_latin,
-                    runtime_only=runtime_only,
+                _install_distro_packages(
+                    report["distro"],
+                    install_cmd,
+                    auto_yes=auto_yes,
+                    refresh_report=run_check,
                 )
+                report = run_check()
         if not report["ok"]:
             retry_hint = "--skip-build" if not runtime_only else "--no-candidate-ui"
+            install_cmd = report.get("install_command")
+            if install_cmd:
+                cmd_str = " ".join(install_cmd)
+                raise RuntimeError(
+                    f"Missing required dependencies; run `{cmd_str}` "
+                    f"(or re-run with `--yes` to install automatically, or pass {retry_hint})."
+                )
             raise RuntimeError(
                 f"Missing required dependencies; install them and retry (or pass {retry_hint})."
             )
-    if not _system_has_pyside6() and (with_candidate_ui or doctor._python_module_exists("ensurepip")):
-        return _ensure_pyside6_venv(data_home)
-    return "/usr/bin/python3"
+    if not _system_has_pyside6():
+        existing_venv = _existing_pyside6_venv(data_home)
+        if existing_venv is not None:
+            return existing_venv
+        if with_candidate_ui or report.get("needs_pyside6_venv"):
+            if not auto_install_deps:
+                raise RuntimeError(
+                    f"Missing PySide6 for Natsc GUI components and `--no-install-deps` prevents installing "
+                    f"`{PYSIDE6_SPEC}` into `{data_home / 'natsc/venv'}`. Install system PySide6, "
+                    "re-run without `--no-install-deps`, or pass `--no-candidate-ui`."
+                )
+            return _ensure_pyside6_venv(data_home)
+    return _default_python_executable()
 
 
 def _resolve_model_for_prebuilt(data_home, bundle_root, staging_dir):
@@ -487,7 +534,7 @@ def install_all(
             print(f"  9. systemd ユーザーサービス有効化・再起動: {', '.join(units)}")
         return {"dry_run": True, "targets": targets}
 
-    gui_python = "/usr/bin/python3"
+    gui_python = _default_python_executable()
     with tempfile.TemporaryDirectory(prefix="natsc-install-") as work_tmp:
         work_tmp_path = Path(work_tmp)
         artifact_root = ROOT
@@ -588,6 +635,8 @@ def install_all(
             files_to_publish.update(collect_latin_files(data_home, source_root=artifact_root))
         if with_themes:
             files_to_publish.update(collect_theme_files(data_home, source_root=artifact_root))
+        if with_candidate_ui:
+            install_candidate_ui.validate_artifacts(source_root=artifact_root)
 
         runtime_dir, inference_unit = install_runtime.install(
             data_home,
@@ -673,6 +722,7 @@ def _collect_managed_uninstall_paths(data_home, config_home):
         data_home / "applications/natsc-dictionary.desktop",
         data_home / "applications/natsc-candidate-ui.desktop",
         config_home / "systemd/user/natsc-inference.service",
+        config_home / "systemd/user/natsc-inference.service.bak",
         config_home / "systemd/user/natsc-candidate-ui.service",
     ]
     for name in ICON_NAMES:

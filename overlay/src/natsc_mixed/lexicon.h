@@ -7,6 +7,7 @@
 #include <string_view>
 
 struct sqlite3;
+struct sqlite3_stmt;
 
 namespace natsc::mixed {
 
@@ -30,6 +31,8 @@ class EnglishLexicon {
  private:
   void Open(const std::filesystem::path& path);
   sqlite3* database_ = nullptr;
+  sqlite3_stmt* word_stmt_ = nullptr;
+  sqlite3_stmt* prefix_stmt_ = nullptr;
 };
 
 }  // namespace natsc::mixed

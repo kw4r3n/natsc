@@ -282,12 +282,15 @@ int main(int argc, char** argv) {
   Check(client.SetConfig(changed), "same request succeeds after storage recovers");
   for (const QVariantMap& malformed : {
       QVariantMap{{"Data", "not base64"}}, QVariantMap{{"Data", "AQ=="}},
-      QVariantMap{{"Data", ""}}, QVariantMap{{"Data", QString(4 * 1024 * 1024 + 1, QChar('A'))}},
+      QVariantMap{{"Data", QString(4 * 1024 * 1024 + 1, QChar('A'))}},
       QVariantMap{{"Command", "Unknown"}}, QVariantMap{{"Data", "AQ=="}, {"Command", "ClearUserHistory"}}}) {
     const auto reply = controller.call("SetConfig", "fcitx://config/addon/natsc/Mozc", QVariant::fromValue(QDBusVariant(malformed)));
     Check(reply.type() != QDBusMessage::ErrorMessage, "malformed request handled");
     Check(client.GetConfig(&after) && after.incognito_mode() == changed.incognito_mode(), "invalid request did not replace config");
   }
+  Check(client.SetConfig(mozc::config::Config{}), "default 0-byte config accepted");
+  Check(client.GetConfig(&after), "default 0-byte config readable");
+  Check(client.SetConfig(changed), "restore config after 0-byte test");
   Check(client.ClearUserHistory(), "clear conversion learning in isolated profile");
   Check(client.ClearUserPrediction(), "clear prediction learning in isolated profile");
   Check(client.ClearUnusedUserPrediction(), "clear unused prediction in isolated profile");

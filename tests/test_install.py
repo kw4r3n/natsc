@@ -1,9 +1,15 @@
 import hashlib
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import io
 import json
+import os
 from pathlib import Path
 import shutil
+import subprocess
 import sys
+import tarfile
 import tempfile
+import threading
 import unittest
 from unittest.mock import patch
 
@@ -331,7 +337,11 @@ class UnifiedInstallTests(unittest.TestCase):
             return unified_installer.subprocess.CompletedProcess(cmd, 0)
 
         with (
-            patch.object(unified_installer.doctor, "check_all", side_effect=[missing_report, ok_report]),
+            patch.object(
+                unified_installer.doctor,
+                "check_all",
+                side_effect=[missing_report, missing_report, ok_report],
+            ),
             patch.object(unified_installer.doctor, "format_report", return_value="missing cmake"),
             patch.object(unified_installer, "_system_has_pyside6", return_value=True),
             patch.object(unified_installer.ensure_bazelisk, "ensure_bazelisk", return_value="/tmp/bazelisk"),
@@ -356,6 +366,62 @@ class UnifiedInstallTests(unittest.TestCase):
         self.assertEqual(run_calls[2][1]["BAZELISK"], "/tmp/bazelisk")
         self.assertEqual(run_calls[2][1]["NATSC_REFRESH_BUILD"], "1")
 
+    def test_debian_apt_update_refreshes_doctor_report_before_install(self):
+        stale_report = {
+            "ok": False,
+            "distro": "debian",
+            "groups": {"core": []},
+            "missing_required": [{"name": "libQt6Widgets.so.6"}],
+            "missing_optional": [],
+            "missing_groups": ["core"],
+            "install_command": ["sudo", "apt", "install", "-y", "libqt6widgets6"],
+            "hints": {"debian": ["sudo apt install -y libqt6widgets6"]},
+        }
+        refreshed_report = {
+            **stale_report,
+            "install_command": ["sudo", "apt", "install", "-y", "libqt6widgets6t64"],
+            "hints": {"debian": ["sudo apt install -y libqt6widgets6t64"]},
+        }
+        ok_report = {
+            "ok": True,
+            "distro": "debian",
+            "groups": {"core": []},
+            "missing_required": [],
+            "missing_optional": [],
+            "missing_groups": [],
+            "install_command": None,
+            "hints": {},
+        }
+        run_cmds = []
+
+        def fake_run(cmd, **kwargs):
+            run_cmds.append(cmd)
+            return unified_installer.subprocess.CompletedProcess(cmd, 0)
+
+        with (
+            patch.object(
+                unified_installer.doctor,
+                "check_all",
+                side_effect=[stale_report, refreshed_report, ok_report],
+            ) as check_mock,
+            patch.object(unified_installer.doctor, "format_report", return_value="missing qt6"),
+            patch.object(unified_installer, "_system_has_pyside6", return_value=True),
+            patch.object(unified_installer.subprocess, "run", side_effect=fake_run),
+        ):
+            unified_installer._ensure_dependencies_and_gui_python(
+                self.data,
+                with_candidate_ui=False,
+                with_latin=False,
+                runtime_only=True,
+                auto_install_deps=True,
+                auto_yes=True,
+                effective_interactive=False,
+            )
+
+        self.assertEqual(check_mock.call_count, 3)
+        self.assertEqual(run_cmds[0], ["sudo", "apt", "update"])
+        self.assertEqual(run_cmds[1], ["sudo", "apt", "install", "-y", "libqt6widgets6t64"])
+
     def test_declining_missing_deps_raises(self):
         missing_report = {
             "ok": False,
@@ -373,7 +439,7 @@ class UnifiedInstallTests(unittest.TestCase):
             patch("builtins.input", return_value="n"),
             patch.object(unified_installer.subprocess, "run") as run_mock,
         ):
-            with self.assertRaisesRegex(RuntimeError, "Missing required dependencies"):
+            with self.assertRaisesRegex(RuntimeError, r"Missing required dependencies.*sudo apt install cmake.*--yes"):
                 unified_installer.install_all(
                     self.data,
                     self.config,
@@ -446,7 +512,7 @@ class UnifiedInstallTests(unittest.TestCase):
             if "-m" in cmd and "venv" in cmd:
                 venv_python.parent.mkdir(parents=True, exist_ok=True)
                 venv_python.symlink_to(sys.executable)
-            elif "-m" in cmd and "pip" in cmd and "PySide6-Essentials" in cmd:
+            elif "-m" in cmd and "pip" in cmd and unified_installer.PYSIDE6_SPEC in cmd:
                 venv_ready = True
             return unified_installer.subprocess.CompletedProcess(cmd, 0)
 
@@ -472,16 +538,79 @@ class UnifiedInstallTests(unittest.TestCase):
             self.assertEqual(unified_installer._ensure_pyside6_venv(self.data), str(venv_python))
 
         self.assertTrue(any("--system-site-packages" in c for c in run_cmds))
-        self.assertTrue(any("PySide6-Essentials" in c for c in run_cmds))
+        self.assertTrue(any(unified_installer.PYSIDE6_SPEC in c for c in run_cmds))
         self.assertIn(str(venv_python), (self.config / "systemd/user/natsc-candidate-ui.service").read_text())
         self.assertIn(str(venv_python), (self.data / "applications/natsc-candidate-ui.desktop").read_text())
         self.assertIn(str(venv_python), (self.data / "applications/natsc-dictionary.desktop").read_text())
-        self.assertIn("/usr/bin/python3", (self.config / "systemd/user/natsc-inference.service").read_text())
+        self.assertIn(sys.executable, (self.config / "systemd/user/natsc-inference.service").read_text())
 
+        backup_unit = self.config / "systemd/user/natsc-inference.service.bak"
+        backup_unit.write_text("legacy backup\n")
         unified_installer.uninstall_all(
             self.data, self.config, self.state, disable_services=False
         )
         self.assertFalse(venv_dir.exists())
+        self.assertFalse(backup_unit.exists())
+
+    def test_no_install_deps_gates_pyside6_venv_and_optional_skip(self):
+        ok_report = {
+            "ok": True,
+            "distro": "debian",
+            "groups": {"core": []},
+            "missing_required": [],
+            "missing_optional": [],
+            "missing_groups": [],
+            "needs_pyside6_venv": False,
+            "install_command": None,
+            "hints": {},
+        }
+        with (
+            patch.object(unified_installer.doctor, "check_all", return_value=ok_report),
+            patch.object(unified_installer, "_system_has_pyside6", return_value=False),
+            patch.object(unified_installer.doctor, "_python_module_exists", return_value=True),
+            patch.object(unified_installer.subprocess, "run") as run_mock,
+        ):
+            # When candidate_ui is disabled and needs_pyside6_venv is False, do not create venv.
+            py = unified_installer._ensure_dependencies_and_gui_python(
+                self.data,
+                with_candidate_ui=False,
+                with_latin=False,
+                runtime_only=True,
+                auto_install_deps=True,
+                auto_yes=False,
+                effective_interactive=False,
+            )
+            self.assertEqual(py, unified_installer._default_python_executable())
+            run_mock.assert_not_called()
+
+            # When candidate_ui requires PySide6 and auto_install_deps=False, raise instead of pip install.
+            with self.assertRaisesRegex(RuntimeError, "--no-install-deps"):
+                unified_installer._ensure_dependencies_and_gui_python(
+                    self.data,
+                    with_candidate_ui=True,
+                    with_latin=False,
+                    runtime_only=True,
+                    auto_install_deps=False,
+                    auto_yes=False,
+                    effective_interactive=False,
+                )
+            run_mock.assert_not_called()
+
+    def test_missing_candidate_ui_artifact_fails_before_mutating_data_home(self):
+        (self.source / "build/candidate-ui/libnatscquick.so").unlink()
+        with self.assertRaisesRegex(RuntimeError, "Missing candidate-ui artifact"):
+            unified_installer.install_all(
+                self.data,
+                self.config,
+                self.state,
+                with_candidate_ui=True,
+                with_icons=False,
+                enable_services=False,
+                skip_build=True,
+                fcitx_setup=False,
+                interactive=False,
+            )
+        self.assertFalse(self.data.exists())
 
     def test_offer_fcitx_setup_restarts_and_opens_settings_when_confirmed(self):
         def which_fcitx(name):
@@ -571,7 +700,9 @@ class UnifiedInstallTests(unittest.TestCase):
                 prebuilt_file=bundle_file,
             )
         self.assertEqual(res["mode"], "prebuilt")
-        check_mock.assert_called_once_with(require_candidate_ui=True, require_latin=True, runtime_only=True)
+        check_mock.assert_called_once_with(
+            require_candidate_ui=True, require_latin=True, runtime_only=True, non_interactive=False
+        )
         run_mock.assert_not_called()
         self.assertTrue((self.data / "natsc/runtime/lib/natsc.so").is_file())
         self.assertTrue((self.data / "natsc/latin/natsclatin.so").is_file())
@@ -597,8 +728,149 @@ class UnifiedInstallTests(unittest.TestCase):
                 interactive=False,
             )
         self.assertEqual(res2["mode"], "from-source")
-        check_mock2.assert_called_once_with(require_candidate_ui=True, require_latin=False, runtime_only=False)
+        check_mock2.assert_called_once_with(
+            require_candidate_ui=True, require_latin=False, runtime_only=False, non_interactive=False
+        )
         self.assertEqual(run_mock2.call_args.args[0], ["make", "build", "runtime", "model", "candidate-ui"])
+
+
+class InstallShStandaloneTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.standalone = self.root / "standalone/install.sh"
+        self.standalone.parent.mkdir(parents=True)
+        repo_install_sh = Path(__file__).resolve().parents[1] / "install.sh"
+        self.standalone.write_bytes(repo_install_sh.read_bytes())
+        self.standalone.chmod(0o755)
+
+    def _run_sh(self, args, env=None):
+        merged_env = {**os.environ, **(env or {})}
+        return subprocess.run(
+            ["sh", str(self.standalone), *args],
+            capture_output=True,
+            text=True,
+            env=merged_env,
+            timeout=15,
+        )
+
+    def test_standalone_flags_short_circuit_without_downloading(self):
+        help_res = self._run_sh(["--help"])
+        self.assertEqual(help_res.returncode, 0, help_res.stderr)
+        self.assertIn("Usage: install.sh", help_res.stdout)
+
+        src_res = self._run_sh(["--from-source", "--release-repo=example/natsc"])
+        self.assertNotEqual(src_res.returncode, 0)
+        self.assertIn("git clone https://github.com/example/natsc.git", src_res.stderr)
+
+        uninst_res = self._run_sh(["uninstall", "--release-repo", "example/natsc"])
+        self.assertNotEqual(uninst_res.returncode, 0)
+        self.assertIn("git clone --depth=1 https://github.com/example/natsc.git", uninst_res.stderr)
+
+    def test_standalone_fetches_verifies_and_executes_bundle_over_http(self):
+        target = prebuilt.detect_release_target()
+        if not target:
+            self.skipTest("Host distro/arch has no release target mapping")
+
+        filename = f"natsc-{target}.tar.gz"
+        marker = self.root / "invoked-args.json"
+        bundle_bytes_io = io.BytesIO()
+        with tarfile.open(fileobj=bundle_bytes_io, mode="w:gz") as tf:
+            script_body = (
+                "import json, sys\nfrom pathlib import Path\n"
+                f"Path({str(marker)!r}).write_text(json.dumps(sys.argv[1:]), encoding='utf-8')\n"
+            ).encode("utf-8")
+            info = tarfile.TarInfo("scripts/install.py")
+            info.size = len(script_body)
+            info.mode = 0o755
+            tf.addfile(info, io.BytesIO(script_body))
+        bundle_bytes = bundle_bytes_io.getvalue()
+        digest = hashlib.sha256(bundle_bytes).hexdigest()
+
+        bad_fifo_io = io.BytesIO()
+        with tarfile.open(fileobj=bad_fifo_io, mode="w:gz") as tf:
+            fifo = tarfile.TarInfo("evil-fifo")
+            fifo.type = tarfile.FIFOTYPE
+            tf.addfile(fifo)
+        bad_fifo_bytes = bad_fifo_io.getvalue()
+        bad_fifo_digest = hashlib.sha256(bad_fifo_bytes).hexdigest()
+
+        bad_special_io = io.BytesIO()
+        with tarfile.open(fileobj=bad_special_io, mode="w:gz") as tf:
+            special = tarfile.TarInfo("weird-vol")
+            special.type = b"V"
+            tf.addfile(special)
+        bad_special_bytes = bad_special_io.getvalue()
+        bad_special_digest = hashlib.sha256(bad_special_bytes).hexdigest()
+
+        routes = {
+            f"/releases/download/v1.2.3/SHA256SUMS.txt": f"{digest}  {filename}\n".encode("utf-8"),
+            f"/releases/download/v1.2.3/{filename}": bundle_bytes,
+            f"/releases/download/v-badhex/SHA256SUMS.txt": f"{'g' * 64}  {filename}\n".encode("utf-8"),
+            f"/releases/download/v-fifo/SHA256SUMS.txt": f"{bad_fifo_digest}  {filename}\n".encode("utf-8"),
+            f"/releases/download/v-fifo/{filename}": bad_fifo_bytes,
+            f"/releases/download/v-special/SHA256SUMS.txt": f"{bad_special_digest}  {filename}\n".encode("utf-8"),
+            f"/releases/download/v-special/{filename}": bad_special_bytes,
+        }
+        requested = []
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                requested.append(self.path)
+                payload = routes.get(self.path)
+                if payload is None:
+                    self.send_response(404)
+                    self.end_headers()
+                    return
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+
+            def log_message(self, _fmt, *_args):
+                pass
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        port = server.server_address[1]
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+
+        base_url = f"http://127.0.0.1:{port}/releases"
+        ok_res = self._run_sh(
+            ["--release-version", "v1.2.3", "--dry-run"],
+            env={"NATSC_RELEASE_BASE_URL": base_url},
+        )
+        self.assertEqual(ok_res.returncode, 0, ok_res.stderr)
+        self.assertEqual(
+            json.loads(marker.read_text(encoding="utf-8")),
+            ["--release-version", "v1.2.3", "--dry-run"],
+        )
+        self.assertIn("/releases/download/v1.2.3/SHA256SUMS.txt", requested)
+        self.assertIn(f"/releases/download/v1.2.3/{filename}", requested)
+
+        bad_hex_res = self._run_sh(
+            ["--release-version=v-badhex"],
+            env={"NATSC_RELEASE_BASE_URL": base_url},
+        )
+        self.assertNotEqual(bad_hex_res.returncode, 0)
+        self.assertIn("SHA256SUMS.txt", bad_hex_res.stderr)
+
+        fifo_res = self._run_sh(
+            ["--release-version=v-fifo"],
+            env={"NATSC_RELEASE_BASE_URL": base_url},
+        )
+        self.assertNotEqual(fifo_res.returncode, 0)
+        self.assertIn("Unsafe tar member", fifo_res.stderr)
+
+        special_res = self._run_sh(
+            ["--release-version=v-special"],
+            env={"NATSC_RELEASE_BASE_URL": base_url},
+        )
+        self.assertNotEqual(special_res.returncode, 0)
+        self.assertIn("Unsupported tar member", special_res.stderr)
 
 
 if __name__ == "__main__":

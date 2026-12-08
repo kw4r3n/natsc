@@ -142,7 +142,8 @@ MixedSession::Action MixedSession::OnChar(char c, bool english_context) {
   switch (mode_) {
     case Mode::kIdle: {
       forced_.reset();
-      const bool english_chunks = !chunks_.empty();
+      const bool english_chunks =
+          !chunks_.empty() && chunks_.back().kind == Chunk::Kind::kEnglish;
       if (english_chunks || IsAsciiUpper(c) || english_context) {
         mode_ = Mode::kEnglish;
         raw_.clear();
@@ -242,14 +243,12 @@ MixedSession::Commit MixedSession::OnEnter(bool english_context, bool mozc_in_ca
 void MixedSession::DropLastMora() {
   const RomajiParse parse = ParseStandardRomaji(ToLowerAscii(raw_));
   size_t keep = 0;
-  if (!parse.valid_prefix) {
+  if (!parse.valid_prefix || !parse.complete) {
     keep = raw_.empty() ? 0 : raw_.size() - 1;
-  } else if (parse.complete) {
+  } else {
     keep = parse.mora_boundaries.size() >= 2
                ? parse.mora_boundaries[parse.mora_boundaries.size() - 2]
                : 0;
-  } else {
-    keep = parse.mora_boundaries.back();
   }
   raw_.resize(keep);
 }
@@ -313,6 +312,7 @@ std::optional<MixedSession::Action> MixedSession::OnF10(bool mozc_in_candidates)
       chunks_.pop_back();
       std::string raw = last.raw;
       while (!raw.empty() && raw.back() == ' ') raw.pop_back();
+      if (raw.empty()) return Action::kRedrawEnglish;
       mode_ = Mode::kEnglish;
       raw_ = raw;
       forced_ = LearnedLang::kEnglish;

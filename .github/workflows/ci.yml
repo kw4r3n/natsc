@@ -29,7 +29,7 @@ jobs:
           import sys
 
           proc = subprocess.run(
-              [sys.executable, "scripts/doctor.py", "--latin", "--json"],
+              [sys.executable, "scripts/doctor.py", "--latin", "--non-interactive", "--json"],
               capture_output=True,
               text=True,
               check=False,
@@ -37,8 +37,6 @@ jobs:
           report = json.loads(proc.stdout)
           cmd = report.get("install_command")
           if cmd:
-              if cmd[:3] == ["sudo", "apt", "install"] and "-y" not in cmd:
-                  cmd = [*cmd[:3], "-y", *cmd[3:]]
               print("Running:", " ".join(cmd), flush=True)
               env = os.environ.copy()
               env["DEBIAN_FRONTEND"] = "noninteractive"
@@ -55,14 +53,26 @@ jobs:
           sh -n install.sh
           ./install.sh --dry-run
           make prepare candidate-ui lexical
-          QT_QPA_PLATFORM=offscreen python3 -m unittest \
-            tests/test_ensure_bazelisk.py \
-            tests/test_prebuilt.py \
+          make -C latin check
+          QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software python3 -m unittest \
+            tests/test_benchmark_live_delay.py \
+            tests/test_benchmark_runtime.py \
+            tests/test_candidate_placement.py \
+            tests/test_candidate_rerank.py \
+            tests/test_candidate_ui.py \
+            tests/test_compare_models.py \
+            tests/test_dictionary_gui.py \
             tests/test_doctor.py \
-            tests/test_prepare.py \
+            tests/test_download_model.py \
+            tests/test_ensure_bazelisk.py \
             tests/test_install.py \
+            tests/test_install_classicui.py \
             tests/test_install_runtime.py \
-            tests/test_install_classicui.py -v
+            tests/test_prebuilt.py \
+            tests/test_prepare.py \
+            tests/test_prepare_lexical.py \
+            tests/test_run_local.py \
+            tests/test_ui_translations.py -v
 
   distro-quick:
     runs-on: ubuntu-24.04
@@ -79,10 +89,10 @@ jobs:
             bootstrap: dnf install -y python3 ca-certificates shadow-utils util-linux
           - name: archlinux-latest
             image: archlinux:latest
-            bootstrap: pacman -Syu --noconfirm python ca-certificates
+            bootstrap: pacman -Syu --noconfirm python ca-certificates ttf-dejavu
           - name: opensuse-tumbleweed
             image: opensuse/tumbleweed
-            bootstrap: zypper --non-interactive refresh && zypper --non-interactive install python3 ca-certificates shadow
+            bootstrap: zypper --non-interactive refresh && zypper --non-interactive install python3 ca-certificates shadow dejavu-fonts
     container:
       image: ${{ matrix.image }}
     steps:
@@ -100,31 +110,39 @@ jobs:
           import sys
 
           proc = subprocess.run(
-              [sys.executable, "scripts/doctor.py", "--latin", "--json"],
+              [sys.executable, "scripts/doctor.py", "--latin", "--non-interactive", "--json"],
               capture_output=True,
               text=True,
               check=False,
           )
           report = json.loads(proc.stdout)
           distro = report.get("distro")
+          env = os.environ.copy()
+          if distro == "debian":
+              env["DEBIAN_FRONTEND"] = "noninteractive"
+              subprocess.run(["apt-get", "update"], env=env, check=True)
+              proc = subprocess.run(
+                  [sys.executable, "scripts/doctor.py", "--latin", "--non-interactive", "--json"],
+                  capture_output=True,
+                  text=True,
+                  check=False,
+              )
+              report = json.loads(proc.stdout)
           cmd = report.get("install_command")
           if cmd:
               if os.geteuid() == 0 and cmd[0] == "sudo":
                   cmd = cmd[1:]
-              env = os.environ.copy()
-              if distro == "debian":
-                  env["DEBIAN_FRONTEND"] = "noninteractive"
-                  subprocess.run(["apt-get", "update"], env=env, check=True)
-                  if "-y" not in cmd:
-                      cmd = [*cmd[:2], "-y", *cmd[2:]]
-              elif distro == "fedora" and "-y" not in cmd:
-                  cmd = [*cmd[:2], "-y", *cmd[2:]]
-              elif distro == "arch" and "--noconfirm" not in cmd:
-                  cmd = [*cmd[:3], "--noconfirm", *cmd[3:]]
-              elif distro == "opensuse" and "--non-interactive" not in cmd:
-                  cmd = [cmd[0], "--non-interactive", *cmd[1:]]
               print("Running:", " ".join(cmd), flush=True)
               subprocess.run(cmd, env=env, check=True)
+          if distro == "debian":
+              has_qttest = subprocess.run(
+                  ["apt-cache", "show", "python3-pyside6.qttest"],
+                  stdout=subprocess.DEVNULL,
+                  stderr=subprocess.DEVNULL,
+                  check=False,
+              ).returncode == 0
+              if has_qttest:
+                  subprocess.run(["apt-get", "install", "-y", "python3-pyside6.qttest"], env=env, check=True)
           PY
 
       - name: Verify doctor, tool auto-detection, build, and unit tests as non-root user
@@ -140,12 +158,24 @@ jobs:
             sh -n install.sh
             ./install.sh --dry-run
             make prepare candidate-ui lexical
-            QT_QPA_PLATFORM=offscreen python3 -m unittest \
-              tests/test_ensure_bazelisk.py \
-              tests/test_prebuilt.py \
+            make -C latin check
+            QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software python3 -m unittest \
+              tests/test_benchmark_live_delay.py \
+              tests/test_benchmark_runtime.py \
+              tests/test_candidate_placement.py \
+              tests/test_candidate_rerank.py \
+              tests/test_candidate_ui.py \
+              tests/test_compare_models.py \
+              tests/test_dictionary_gui.py \
               tests/test_doctor.py \
-              tests/test_prepare.py \
+              tests/test_download_model.py \
+              tests/test_ensure_bazelisk.py \
               tests/test_install.py \
+              tests/test_install_classicui.py \
               tests/test_install_runtime.py \
-              tests/test_install_classicui.py -v
+              tests/test_prebuilt.py \
+              tests/test_prepare.py \
+              tests/test_prepare_lexical.py \
+              tests/test_run_local.py \
+              tests/test_ui_translations.py -v
           '

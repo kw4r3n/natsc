@@ -2,6 +2,7 @@
 """Own the two local inference processes; never bind a public interface."""
 
 import argparse
+import http.client
 import os
 from pathlib import Path
 import secrets
@@ -14,6 +15,30 @@ import time
 from download_model import MODEL
 
 ROOT = Path(__file__).resolve().parents[1]
+STARTUP_TIMEOUT_SECONDS = 60.0
+
+
+def _startup_timeout_seconds():
+    raw = os.environ.get("NATSC_STARTUP_TIMEOUT")
+    if not raw:
+        return STARTUP_TIMEOUT_SECONDS
+    value = float(raw)
+    if value <= 0:
+        raise ValueError("NATSC_STARTUP_TIMEOUT must be positive")
+    return value
+
+
+def check_health(port, api_key, timeout=0.5):
+    conn = http.client.HTTPConnection("127.0.0.1", int(port), timeout=timeout)
+    try:
+        conn.request("GET", "/health", headers={"Authorization": f"Bearer {api_key}"})
+        response = conn.getresponse()
+        response.read()
+        return response.status == 200
+    except (OSError, http.client.HTTPException):
+        return False
+    finally:
+        conn.close()
 
 
 def server_command(backend, threads, port, key_file):
@@ -66,7 +91,9 @@ def main():
         for number in signals:
             signal.signal(number, stop)
         try:
+            startup_timeout = _startup_timeout_seconds()
             ready = False
+            timed_out = False
             port = None
             for _ in range(3):
                 if stopped:
@@ -77,18 +104,26 @@ def main():
                 llama_process = subprocess.Popen(
                     server_command(args.backend, args.threads, port, key_file))
                 children = [llama_process]
+                deadline = time.monotonic() + startup_timeout
                 while not stopped and llama_process.poll() is None:
-                    try:
-                        with socket.create_connection(("127.0.0.1", int(port)), timeout=0.2):
-                            ready = llama_process.poll() is None
-                            break
-                    except OSError:
-                        time.sleep(0.05)
-                if ready or stopped:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        timed_out = True
+                        break
+                    if check_health(port, key, timeout=min(0.5, max(0.05, remaining))):
+                        ready = llama_process.poll() is None
+                        break
+                    if time.monotonic() >= deadline:
+                        timed_out = True
+                        break
+                    time.sleep(0.05)
+                if ready or stopped or timed_out:
                     break
                 llama_process.wait()
                 children.clear()
             if not stopped:
+                if timed_out:
+                    raise RuntimeError(f"llama-server did not become healthy within {startup_timeout:g}s.")
                 if not ready:
                     raise RuntimeError("llama-server exited before listening.")
                 children.append(subprocess.Popen([str(scorer), port],

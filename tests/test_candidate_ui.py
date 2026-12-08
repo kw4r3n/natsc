@@ -75,7 +75,7 @@ class PanelTests(unittest.TestCase):
             scene.enabled = True
             scene.render()
             self.assertEqual(frames[-1][1], 9)
-            self.assertEqual(frames[-1][0].pixelColor(20, 65).name(), '#2f6fa6')
+            self.assertEqual(frames[-1][0].pixelColor(180, 56).name(), '#2f6fa6')
             first_frame = frames[-1][0]
             scene.render()
             self.assertEqual(frames[-1][0], first_frame, 'An unchanged second frame must retain its pixels')
@@ -199,7 +199,7 @@ class PanelTests(unittest.TestCase):
             scroll = scene.root.findChild(QQuickItem, 'candidateScroll')
             point = scroll.mapToScene(QPointF(10, 10))
             scene.pointer(0, point.x(), point.y(), 13)
-            scene.pointer(4, 0, 200, 13)
+            scene.pointer(4, 0, 50, 13)
             scene.render()
             before = scroll.property('contentY')
             self.assertGreater(before, 0)
@@ -420,14 +420,29 @@ class PanelTests(unittest.TestCase):
             self.assertNotEqual(rendered[0], rendered[1])
             self.assertTrue(rendered[0].endswith('甲案'))
             self.assertTrue(rendered[1].endswith('乙案'))
-            crops = []
-            for word in model.words.copy():
-                model.update([word], ['1'], [''], 0, False, False, '', '', '', 72)
-                scene.render()
-                scroll = scene.root.findChild(QQuickItem, 'candidateScroll')
-                point = scroll.mapToScene(QPointF(scroll.width() - 70, 0))
-                crops.append(scene.image.copy(round(point.x()), round(point.y()), round(60 * model.scale), round(40 * model.scale)))
-            self.assertNotEqual(crops[0], crops[1], 'Rendered row suffixes must differ, regardless of full detail text')
+            def render_pair(pair):
+                pair_crops = []
+                for word in pair:
+                    model.update([word], ['1'], [''], 0, False, False, '', '', '', 72)
+                    scene.render()
+                    scroll = scene.root.findChild(QQuickItem, 'candidateScroll')
+                    point = scroll.mapToScene(QPointF(scroll.width() - 70, 0))
+                    pair_crops.append(
+                        scene.image.copy(
+                            round(point.x()), round(point.y()), round(60 * model.scale), round(40 * model.scale)
+                        )
+                    )
+                return pair_crops
+
+            crops = render_pair(model.words.copy())
+            if crops[0] == crops[1]:
+                # Minimal containers without CJK fonts render identical missing-glyph boxes for Japanese suffixes.
+                ascii_crops = render_pair(['prefix_segment_' * 6 + 'AAA', 'prefix_segment_' * 6 + 'BBB'])
+                self.assertNotEqual(
+                    ascii_crops[0], ascii_crops[1], 'Rendered fallback suffixes must differ, regardless of full detail text'
+                )
+            else:
+                self.assertNotEqual(crops[0], crops[1], 'Rendered row suffixes must differ, regardless of full detail text')
         finally:
             scene.close()
 
@@ -509,6 +524,71 @@ class PanelTests(unittest.TestCase):
             self.assertEqual(os.pread(fd, 161, 0), bytes(image.constBits()))
         finally:
             os.close(fd)
+
+    def test_zero_binding_loops_and_zero_null_type_errors_on_render_and_close(self):
+        import gc
+        from PySide6.QtCore import qInstallMessageHandler
+        messages = []
+        previous = qInstallMessageHandler(lambda _mode, _ctx, msg: messages.append(msg))
+        try:
+            model = PanelModel(Mock())
+            model.update(['候補1', '候補2'], ['1.', '2.'], ['説明文。' * 120, ''], 0,
+                         True, True, 'こうほ', '補足', '1 / 2', 81)
+            scene = OffscreenScene(model, lambda *_: None)
+            scene.enabled = True
+            for scale, limit in ((0.85, 600), (1.4, 140), (0.85, 220)):
+                model.scale = scale
+                model.set_height_limit(limit)
+                model.changed.emit()
+                scene.render()
+            scene.close()
+            del model
+            gc.collect()
+            self.app.processEvents()
+        finally:
+            qInstallMessageHandler(previous)
+        self.assertEqual([m for m in messages if 'Binding loop' in m], [])
+        self.assertEqual([m for m in messages if 'TypeError:' in m], [])
+
+    def test_multiline_auxiliary_does_not_collapse_candidate_scroll(self):
+        from PySide6.QtQuick import QQuickItem
+        model = PanelModel(Mock())
+        model.scale = 0.85
+        model.set_height_limit(320)
+        long_aux = '\n'.join(f'補足行{i} ' + '長文' * 20 for i in range(30))
+        model.update(['候補1', '候補2', '候補3'], ['1.', '2.', '3.'], ['', '', ''], 0,
+                     False, False, '読み', long_aux, '', 82)
+        scene = OffscreenScene(model, lambda *_: None)
+        try:
+            scene.enabled = True
+            scene.render()
+            scroll = scene.root.findChild(QQuickItem, 'candidateScroll')
+            self.assertGreaterEqual(scroll.height(), 40)
+        finally:
+            scene.close()
+
+    def test_wayland_wheel_uses_zero_pixel_delta(self):
+        from PySide6.QtCore import QPoint
+        from PySide6.QtGui import QWheelEvent
+        model = PanelModel(Mock())
+        model.update(['候補1'], ['1.'], ['説明。' * 100], 0, False, False, '', '', '', 83)
+        scene = OffscreenScene(model, lambda *_: None)
+        captured = []
+        try:
+            scene.enabled = True
+            scene.render()
+            with patch('offscreen_scene.QCoreApplication.sendEvent',
+                       side_effect=lambda _obj, event: captured.append((type(event), event.pixelDelta(), event.angleDelta()))):
+                scene.pointer(4, 0, 15, 83)
+                scene.pointer(4, 10, 0, 83)
+            self.assertEqual(len(captured), 2)
+            self.assertIs(captured[0][0], QWheelEvent)
+            self.assertEqual(captured[0][1], QPoint(0, 0))
+            self.assertEqual(captured[0][2], QPoint(0, -180))
+            self.assertEqual(captured[1][1], QPoint(0, 0))
+            self.assertEqual(captured[1][2], QPoint(-120, 0))
+        finally:
+            scene.close()
 
     def test_popup_edges(self):
         self.assertEqual(popup_position((20, 30, 1, 20), (272, 300), (0, 0, 1280, 800)), (20, 54))

@@ -10,7 +10,10 @@ from unittest.mock import patch
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 ROOT = Path(__file__).resolve().parents[1]
 BINARY = ROOT / "build/mozkey/src/bazel-bin/natsc_dictionary/natsc_dictionary"
-HAS_QT = importlib.util.find_spec("PySide6") is not None
+HAS_QT = (
+    importlib.util.find_spec("PySide6") is not None
+    and importlib.util.find_spec("PySide6.QtTest") is not None
+)
 if HAS_QT:
     from PySide6.QtCore import QProcess
     from PySide6.QtTest import QTest
@@ -355,6 +358,17 @@ class DictionaryGuiUnitTests(unittest.TestCase):
         self.assertIn("終了しませんでした", w.status.text())
         for control in (w.new, w.refresh, w.delete, w.save, w.language):
             self.assertTrue(control.isEnabled())
+
+    def test_selecting_unknown_pos_keeps_valid_combobox_index(self):
+        w = self.window
+        self.mode_file.write_text("よみ\t単語\tUNKNOWN_POS\n", encoding="utf-8")
+        w.reload()
+        self.wait()
+        before_index = w.pos.currentIndex()
+        self.assertGreaterEqual(before_index, 0)
+        w.table.selectRow(0)
+        self.assertEqual(w.pos.currentIndex(), before_index)
+        self.assertIsNotNone(w.pos.currentData())
 
 
 if __name__ == "__main__":

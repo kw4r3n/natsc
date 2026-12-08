@@ -58,5 +58,6 @@ mozc_cc_test(
         ":lexicon",
         ":romaji",
         "//testing:gunit_main",
+        "@sqlite3",
     ],
 )

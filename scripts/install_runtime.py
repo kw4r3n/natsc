@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Copy the CPU inference runtime out of the source tree and write its user unit."""
 
+import hashlib
 import os
 from pathlib import Path
 import shutil
+import sys
 import tempfile
 
 from download_model import MODEL, SHA256, digest
@@ -34,22 +36,27 @@ def systemd_argument(path):
     return '"' + str(path).replace("\\", "\\\\").replace('"', '\\"').replace("%", "%%").replace("$", "$$") + '"'
 
 
-def atomic_write(path, data):
+def atomic_write(path, data, mode=None):
+    if mode is None:
+        mode = 0o755 if Path(path).suffix == ".so" else 0o644
     path.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as file:
         pending = Path(file.name)
         file.write(data)
     try:
-        pending.chmod(0o644)
+        pending.chmod(mode)
         pending.replace(path)
     finally:
         pending.unlink(missing_ok=True)
 
 
-def install(data_home, config_home, gui_python="/usr/bin/python3", source_root=None, model_path=None):
+def install(data_home, config_home, gui_python=None, source_root=None, model_path=None):
     if not data_home.is_absolute() or not config_home.is_absolute():
         raise ValueError("XDG_DATA_HOME and XDG_CONFIG_HOME must be absolute paths")
-    gui_python_path = Path(gui_python)
+    service_python = Path(sys.executable)
+    if not service_python.is_absolute() or any(character in str(service_python) for character in "\n\r\0"):
+        raise ValueError("sys.executable must be an absolute path without newlines or NUL characters")
+    gui_python_path = Path(gui_python if gui_python is not None else sys.executable)
     if not gui_python_path.is_absolute() or any(character in str(gui_python_path) for character in "\n\r\0"):
         raise ValueError("gui_python must be an absolute path without newlines or NUL characters")
     runtime = data_home / "natsc/runtime"
@@ -65,9 +72,14 @@ def install(data_home, config_home, gui_python="/usr/bin/python3", source_root=N
             raise RuntimeError(f"Missing {candidate}; run make build runtime model first")
         source_paths[source] = candidate
     argument = systemd_argument(script)
+    python_exec = (
+        str(service_python)
+        if not any(ch in str(service_python) for ch in ' \t\'"%$\\')
+        else systemd_argument(service_python)
+    )
     unit = (
         "[Unit]\nDescription=Natsc local AI conversion\nPartOf=graphical-session.target\n\n"
-        f"[Service]\nType=simple\nExecStart=/usr/bin/python3 {argument}\n"
+        f"[Service]\nType=simple\nExecStart={python_exec} {argument}\n"
         "Restart=on-failure\nRestartSec=3\nUMask=0077\n\n"
         "[Install]\nWantedBy=graphical-session.target\n"
     )
@@ -96,17 +108,40 @@ def install(data_home, config_home, gui_python="/usr/bin/python3", source_root=N
         "Terminal=false\nCategories=Settings;Utility;\n"
     ).encode()
     unit_path = config_home / "systemd/user/natsc-inference.service"
+    unit_hash_path = runtime / "unit.sha256"
     backup_unit = unit_path.with_suffix(".service.bak")
-    for path in (unit_path, desktop_path, settings_path, backup_unit):
+    for path in (unit_path, unit_hash_path, desktop_path, settings_path, backup_unit):
         if path.is_symlink():
             raise RuntimeError(f"Preserving symlink: {path}")
-    legacy = unit.replace(f"ExecStart=/usr/bin/python3 {argument}",
-        f"WorkingDirectory={ROOT}\nExecStart=/usr/bin/python3 {ROOT / 'scripts/run_local.py'}")
+    legacy_units = {
+        unit.replace(
+            f"ExecStart={python_exec} {argument}",
+            f"WorkingDirectory={ROOT}\nExecStart={legacy_py} {ROOT / 'scripts/run_local.py'}",
+        ).encode()
+        for legacy_py in ("/usr/bin/python3", python_exec)
+    }
     unit_bytes = unit.encode()
     existing_unit = unit_path.read_bytes() if unit_path.exists() else None
-    if existing_unit is not None and existing_unit not in (unit_bytes, legacy.encode()):
+    managed_unit_hash = unit_hash_path.read_text(encoding="utf-8").strip() if unit_hash_path.is_file() else None
+    matches_managed = (
+        existing_unit is not None
+        and managed_unit_hash is not None
+        and hashlib.sha256(existing_unit).hexdigest() == managed_unit_hash
+    )
+    if (
+        existing_unit is not None
+        and existing_unit != unit_bytes
+        and existing_unit not in legacy_units
+        and not matches_managed
+    ):
         raise RuntimeError(f"Preserving customized service: {unit_path}; update its ExecStart manually")
-    metadata = {unit_path: unit_bytes, desktop_path: desktop_bytes, settings_path: settings_bytes}
+    unit_hash_bytes = (hashlib.sha256(unit_bytes).hexdigest() + "\n").encode()
+    metadata = {
+        unit_path: unit_bytes,
+        unit_hash_path: unit_hash_bytes,
+        desktop_path: desktop_bytes,
+        settings_path: settings_bytes,
+    }
     data_home.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".natsc-install-", dir=data_home) as temporary:
         staging = Path(temporary)

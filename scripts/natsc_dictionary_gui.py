@@ -91,7 +91,7 @@ class DictionaryWindow(QWidget):
         font.setPointSizeF(font.pointSizeF() + 1)
         self.setFont(font)
         self.setObjectName("natscDictionary")
-        self.setStyleSheet((ROOT / "overlay/src/natsc_settings/appearance.qss").read_text())
+        self.setStyleSheet((ROOT / "overlay/src/natsc_settings/appearance.qss").read_text(encoding="utf-8"))
         self.command = str(command or dictionary_command())
         self.ui_language = ui_settings().value("UI/Language", "system")
         if self.ui_language not in ("system", "ja", "en"):
@@ -330,7 +330,9 @@ class DictionaryWindow(QWidget):
             reading, word, pos = self.selected
             self.reading.setText(reading)
             self.word.setText(word)
-            self.pos.setCurrentIndex(self.pos.findData(pos))
+            index = self.pos.findData(pos)
+            if index >= 0:
+                self.pos.setCurrentIndex(index)
         self.save.setText(self.text('変更を保存', 'Save changes') if self.selected else self.text('登録', 'Add'))
         self.update_buttons()
 

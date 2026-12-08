@@ -12,12 +12,12 @@
 
 ## 公開前チェックリスト
 
-1. **未コミット変更の整理と変更履歴更新**: `git status --short` で作業ツリーを確認し、公開対象だけをコミットします。バージョン番号を決定して [CHANGELOG.md](../CHANGELOG.md) を更新します。
+1. **未コミット変更の整理と変更履歴更新**: `git status --short` で作業ツリーを確認し、公開対象だけをコミットします。バージョン番号を決定して [CHANGELOG.md](../CHANGELOG.md) を更新し、`data/natsc-addon.conf` と `latin/data/natsclatin.conf` の `Version=` がリリースバージョンと一致していることを確認します。
 2. **クリーン環境での新規ビルド**: 別の作業ディレクトリへ公開予定コミットをチェックアウトし、[ビルドとインストール](setup.md) に沿って一からビルドします。普段使いの `build/` を流用せず、未追跡ファイルへの依存がないことを確認します。
 3. **テストスイートの実行**: 隔離環境で全テストを実行し、必要に応じて[AI 結合試験](testing.md#ai-結合試験)も確認します。既知の品質課題（`--ai-paper` 等）がある場合は隠さず記録し、実行環境・結果・未検証項目をリリースノートへ明記します。
 
    ```sh
-   QT_QPA_PLATFORM=offscreen make test smoke test-gui test-lexical test-candidate-ui
+   QT_QPA_PLATFORM=offscreen make test smoke test-gui test-lexical test-candidate-ui test-japanese-learning
    ```
 
 4. **GitHub Actions による複数ディストロ検証**: 軽量 CI（`.github/workflows/ci.yml`）の通過を確認し、必要に応じて手動ワークフロー **Full Install**（`.github/workflows/full-install.yml`, `distro=all`）を実行して 5 ディストロ（Ubuntu 24.04 / Debian 13 / Fedora / Arch Linux / openSUSE Tumbleweed）でのフルビルドおよびクリーン環境プリビルド導入（`ldd` 検証含む）がすべて通ることを確認します。

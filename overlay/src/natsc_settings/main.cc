@@ -41,7 +41,7 @@ int main(int argc, char* argv[]) {
     std::vector<char*> restart_argv;
     for (auto& argument : restart_arguments) restart_argv.push_back(argument.data());
     restart_argv.push_back(nullptr);
-    execvp(restart_argv[0], restart_argv.data());
+    execv("/proc/self/exe", restart_argv.data());
     std::perror("Could not reopen Natsc settings");
     return 1;
   }

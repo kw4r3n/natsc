@@ -55,7 +55,8 @@ int main(int argc, char** argv) {
   mozc::zenz_scorer::PosixZenzScorerServer server(
       mozc::zenz::GetZenzUnixSocketPath(),
       [backend = std::move(backend)](const mozc::zenz_scorer::PosixZenzRequest& request) {
-        auto prompt = mozc::zenz_scorer::NormalizeJinenPrompt(request.prompt);
+        auto prompt = mozc::zenz_scorer::NormalizeJinenPrompt(
+            request.prompt, mozc::zenz_scorer::kMaxJinenPromptBytes);
         if (!prompt) {
           mozc::zenz_scorer::PosixZenzResponse response;
           response.debug = "jinen_prompt_normalization_failed";

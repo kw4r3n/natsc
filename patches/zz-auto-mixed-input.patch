@@ -131,7 +131,7 @@
    // Sends key event to the server. If the IPC succeeds, returns true and the
    // response is stored on 'out' (and 'out_error' is not modified). If the IPC
    // fails, returns false and the error message is stored on 'out_error'. In
-@@ -165,6 +185,16 @@
+@@ -165,6 +185,17 @@
    std::string title_;
    std::optional<mozc::commands::SessionCommand> pending_callback_;
    std::unique_ptr<EventSourceTime> delayed_callback_;
@@ -143,6 +143,7 @@
 +  bool mixed_in_conversion_ = false;
 +  bool mixed_committed_ = false;
 +  bool mixed_mozc_preedit_empty_ = true;
++  bool mixed_layout_is_jp_ = false;
 +  // Tail of what this context committed, for apps without surrounding text.
 +  std::string mixed_recent_;
  };
@@ -167,13 +168,19 @@
  #include "protocol/commands.pb.h"
  #include "protocol/config.pb.h"
  #include "unix/fcitx5/fcitx_key_event_handler.h"
-@@ -61,8 +64,47 @@
+@@ -61,8 +64,56 @@
  
  namespace fcitx {
  
 +namespace {
 +
 +constexpr size_t kMixedRecentBytes = 64;
++
++bool IsComposeKey(uint32_t code) {
++  return code == FcitxKey_Multi_key ||
++         (code >= 0xfe50 && code <= 0xfe6f) ||
++         (code >= 0xfe80 && code <= 0xfe93);
++}
 +
 +std::string PreeditValue(const mozc::commands::Output& output) {
 +  std::string text;
@@ -188,6 +195,9 @@
 +// An explicit conversion (candidate selection), as opposed to the suggestion
 +// window that live conversion may show while typing.
 +bool IsExplicitConversion(const mozc::commands::Output& output) {
++  if (output.live_conversion()) {
++    return false;
++  }
 +  if (output.has_candidate_window() &&
 +      output.candidate_window().category() == mozc::commands::CONVERSION) {
 +    return true;
@@ -239,10 +249,11 @@
  
    MOZC_VLOG(1) << "TrySendKeyEvent: " << event.DebugString();
    if (!client->SendKeyWithContext(event, context, out)) {
-@@ -231,6 +281,17 @@
+@@ -231,6 +289,41 @@
      }
    }
  
++  mixed_layout_is_jp_ = layout_is_jp;
 +  std::optional<char> mixed_restart;
 +  if (AutoMixedEnabled()) {
 +    if (const auto handled =
@@ -250,8 +261,31 @@
 +      return *handled;
 +    }
 +  } else if (mixed_->active()) {
-+    // Mixed input was switched off mid-composition; let Mozc finish alone.
-+    mixed_->Reset();
++    // Mixed input was switched off mid-composition; commit uncommitted text
++    // before resetting so it is not silently discarded.
++    if (mixed_->mode() == natsc::mixed::MixedSession::Mode::kJapanese) {
++      const std::string prefix = mixed_->PrefixDisplay();
++      if (!prefix.empty()) {
++        ic_->commitString(prefix);
++        RememberCommitted(prefix);
++        if (preedit_.size() > 0 && preedit_.stringAt(0) == prefix) {
++          Text trimmed;
++          for (size_t i = 1; i < preedit_.size(); ++i) {
++            trimmed.append(preedit_.stringAt(static_cast<int>(i)),
++                           preedit_.formatAt(static_cast<int>(i)));
++          }
++          const int cursor = preedit_.cursor();
++          if (cursor >= static_cast<int>(prefix.size())) {
++            trimmed.setCursor(cursor - static_cast<int>(prefix.size()));
++          }
++          preedit_ = std::move(trimmed);
++          DrawAll();
++        }
++      }
++      mixed_->Reset();
++    } else {
++      CommitMixedText(mixed_->TakeText());
++    }
 +  }
 +
    mozc::commands::KeyEvent event;
@@ -313,7 +347,7 @@
    DrawAll();
    if (oldMode != composition_mode_ && aux_.empty() && preedit_.empty() &&
        !ic_->inputPanel().candidateList()) {
-@@ -372,10 +459,36 @@
+@@ -372,10 +490,38 @@
  }
  
  void MozcState::SetResultString(const std::string& result_string) {
@@ -344,6 +378,8 @@
 +    }
 +    if (cursor >= 0) {
 +      combined.setCursor(static_cast<int>(prefix.size()) + cursor);
++    } else if (!prefix.empty()) {
++      combined.setCursor(static_cast<int>(prefix.size()));
 +    }
 +    preedit_ = std::move(combined);
 +    return;
@@ -351,7 +387,7 @@
    preedit_ = std::move(preedit_info);
  }
  
-@@ -475,6 +588,255 @@
+@@ -475,6 +622,265 @@
    ic_->updateUserInterface(UserInterfaceComponent::InputPanel);
  }
  
@@ -401,10 +437,13 @@
 +}
 +
 +bool MozcState::SendReplayChar(char c, mozc::commands::Output* out) {
++  if (natsc::mixed::IsAsciiUpper(c)) {
++    c = static_cast<char>(c - 'A' + 'a');
++  }
 +  mozc::commands::KeyEvent event;
 +  if (!handler_->GetKeyEvent(
 +          static_cast<KeySym>(static_cast<unsigned char>(c)), 0, KeyStates(),
-+          preedit_method_, false, false, &event)) {
++          preedit_method_, mixed_layout_is_jp_, false, &event)) {
 +    return false;
 +  }
 +  std::string error;
@@ -428,13 +467,17 @@
 +  std::string error;
 +  TrySendCommand(mozc::commands::SessionCommand::REVERT, &output, &error);
 +  std::string typed;
++  bool live_converted = false;
 +  for (char c : raw) {
 +    if (SendReplayChar(c, &output)) {
 +      typed = PreeditValue(output);
++      live_converted = output.live_conversion() &&
++                       !output.live_conversion_pending() &&
++                       !output.pre_live_conversion_reading();
 +    }
 +  }
 +  std::string converted;
-+  if (!typed.empty() &&
++  if (!typed.empty() && !live_converted &&
 +      SendReplaySpecial(mozc::commands::KeyEvent::SPACE, &output)) {
 +    converted = PreeditValue(output);
 +  }
@@ -532,6 +575,9 @@
 +  }
 +
 +  const uint32_t code = static_cast<uint32_t>(sym);
++  if (IsComposeKey(code)) {
++    return std::nullopt;
++  }
 +  const bool command =
 +      state.testAny(KeyStates{KeyState::Ctrl, KeyState::Alt, KeyState::Super});
 +  const bool plain = !command && !state.test(KeyState::Shift);

@@ -150,6 +150,8 @@ class Engine final : public fcitx::InputMethodEngine {
       const auto language = item.substr(6);
       if (ValidLanguage(language) && !options_.contains(language)) load_language(language);
     }
+    if (history_ && !history_->available()) history_.reset();
+    std::erase_if(models_, [](const auto& entry) { return !entry.second || !entry.second->available(); });
     instance_->inputContextManager().foreach([this, &previous](fcitx::InputContext* ic) {
       auto* state = ic->propertyFor(&states_);
       const auto old = previous.find(state->language);
@@ -343,12 +345,23 @@ class Engine final : public fcitx::InputMethodEngine {
 
   void Remember(State& state, const std::string& word) {
     const auto normalized = Normalize(word);
-    if (ValidSuggestion(normalized)) {
-      state.context.push_back(normalized);
-      if (state.context.size() > 2) state.context.erase(state.context.begin());
-    } else {
+    if (!ValidSuggestion(normalized)) {
       state.context.clear();
+      return;
     }
+    bool added = false;
+    for (size_t start = 0; start < normalized.size();) {
+      while (start < normalized.size() && normalized[start] == ' ') ++start;
+      size_t end = start;
+      while (end < normalized.size() && normalized[end] != ' ') ++end;
+      if (end > start) {
+        state.context.push_back(normalized.substr(start, end - start));
+        if (state.context.size() > 2) state.context.erase(state.context.begin());
+        added = true;
+      }
+      start = end;
+    }
+    if (!added) state.context.clear();
   }
 
   void Flush(fcitx::InputContext* ic, State& state, const std::string& delimiter) {

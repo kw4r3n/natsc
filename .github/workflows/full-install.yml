@@ -64,7 +64,7 @@ jobs:
           "$HOME/.local/share/natsc/venv/bin/python3" -c 'import PySide6.QtQuick, PySide6.QtWidgets, PySide6.QtDBus, gi; print("PySide6+GI OK")'
           make smoke
           mkdir -p dist
-          python3 scripts/prebuilt.py package --target ubuntu-24.04-x86_64 --output dist/natsc-ubuntu-24.04-x86_64.tar.gz
+          python3 scripts/prebuilt.py package --allow-native --target ubuntu-24.04-x86_64 --output dist/natsc-ubuntu-24.04-x86_64.tar.gz
           ./install.sh uninstall --no-services
           test ! -e "$HOME/.local/share/natsc"
           test ! -e "$HOME/.local/share/fcitx5/addon/natsc.conf"
@@ -104,7 +104,8 @@ jobs:
               "$HOME/.local/share/natsc/candidate-ui/libnatscquick.so" \
               "$HOME/.local/share/natsc/latin/natsclatin.so"; do
               test -e "$bin"
-              if ldd "$bin" | grep -E "not found"; then
+              ldd_out="$(ldd "$bin")"
+              if printf "%s\n" "$ldd_out" | grep -E "not found"; then
                 exit 1
               fi
             done
@@ -241,7 +242,7 @@ jobs:
             [ -x "$PY_BIN" ] || PY_BIN="python3"
             "$PY_BIN" -c '\''import PySide6.QtQuick, PySide6.QtWidgets, PySide6.QtDBus, gi; print("PySide6+GI OK")'\''
             make smoke
-            python3 scripts/prebuilt.py package --target "$TARGET_NAME" --output "dist/natsc-$TARGET_NAME.tar.gz"
+            python3 scripts/prebuilt.py package --allow-native --target "$TARGET_NAME" --output "dist/natsc-$TARGET_NAME.tar.gz"
             ./install.sh uninstall --no-services
             test ! -e "$HOME/.local/share/natsc"
             test ! -e "$HOME/.local/share/fcitx5/addon/natsc.conf"
@@ -291,7 +292,8 @@ jobs:
               "$HOME/.local/share/natsc/latin/natsclatin.so"; do
               test -e "$bin"
               echo "--- ldd $bin ---"
-              if ldd "$bin" | grep -E "not found"; then
+              ldd_out="$(ldd "$bin")"
+              if printf "%s\n" "$ldd_out" | grep -E "not found"; then
                 exit 1
               fi
             done

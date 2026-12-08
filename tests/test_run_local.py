@@ -47,27 +47,44 @@ class RunLocalTests(unittest.TestCase):
             text=True,
         )
 
+    @staticmethod
+    def _health_server_snippet(temp, extra_before_serve="", status_sequence=(200,)):
+        return (
+            "import http.server, os, sys, threading, time\nfrom pathlib import Path\n"
+            "port = int(sys.argv[sys.argv.index('--port') + 1])\n"
+            "key_path = Path(sys.argv[sys.argv.index('--api-key-file') + 1])\n"
+            "expected_auth = 'Bearer ' + key_path.read_text(encoding='utf-8').strip()\n"
+            f"{extra_before_serve}"
+            f"statuses = list({list(status_sequence)!r})\n"
+            "class Handler(http.server.BaseHTTPRequestHandler):\n"
+            "    def do_GET(self):\n"
+            "        if self.path != '/health':\n"
+            "            self.send_response(404); self.end_headers(); return\n"
+            "        if self.headers.get('Authorization') != expected_auth:\n"
+            "            self.send_response(401); self.end_headers(); return\n"
+            "        code = statuses.pop(0) if len(statuses) > 1 else statuses[0]\n"
+            "        self.send_response(code); self.end_headers()\n"
+            "        self.wfile.write(b'{\"status\":\"ok\"}' if code == 200 else b'{\"error\":\"loading\"}')\n"
+            "    def log_message(self, *a): pass\n"
+            "srv = http.server.HTTPServer(('127.0.0.1', port), Handler)\n"
+            "threading.Thread(target=srv.serve_forever, daemon=True).start()\n"
+            f"Path({temp!r}, 'llama-server.pid').write_text(str(os.getpid()))\n"
+            "while True: time.sleep(.1)\n"
+        )
+
     def test_sigterm_stops_and_reaps_both_children(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
-            self.write_fake_workers(root, (
-                "import os, socket, sys, time\nfrom pathlib import Path\n"
-                "port = int(sys.argv[sys.argv.index('--port') + 1])\n"
-                "server = socket.socket()\n"
-                "server.bind(('127.0.0.1', port))\n"
-                "server.listen(1)\n"
-                f"Path({temp!r}, 'llama-server.pid').write_text(str(os.getpid()))\n"
-                "while True: time.sleep(.1)\n"
-            ))
+            self.write_fake_workers(root, self._health_server_snippet(temp))
             process = self.run_runner(root)
             try:
                 deadline = time.monotonic() + 5
                 markers = [root / (name + ".pid") for name in ("llama-server", "natsc_scorer")]
-                while not all(path.exists() for path in markers):
+                while not all(path.exists() and path.read_text().strip() for path in markers):
                     if process.poll() is not None or time.monotonic() >= deadline:
                         self.fail("fake inference workers did not start")
                     time.sleep(.02)
-                pids = [int(path.read_text()) for path in markers]
+                pids = [int(path.read_text().strip()) for path in markers]
                 process.send_signal(signal.SIGTERM)
                 _, error = process.communicate(timeout=5)
                 self.assertEqual(process.returncode, 0, error)
@@ -114,28 +131,26 @@ class RunLocalTests(unittest.TestCase):
             xdg_runtime.mkdir(mode=0o700)
             attempts = root / "attempts.log"
             key_info = root / "key-info.txt"
-            self.write_fake_workers(root, (
-                "import os, socket, sys, time\nfrom pathlib import Path\n"
-                "port = sys.argv[sys.argv.index('--port') + 1]\n"
-                f"attempts = Path({str(attempts)!r})\n"
-                "seen = attempts.read_text().splitlines() if attempts.exists() else []\n"
-                "with attempts.open('a') as f: f.write(port + '\\n')\n"
-                "if not seen:\n"
-                "    sys.exit(1)\n"
-                "key_path = Path(sys.argv[sys.argv.index('--api-key-file') + 1])\n"
-                f"Path({str(key_info)!r}).write_text(f'{{key_path}}\\n{{key_path.stat().st_mode & 0o777}}\\n{{key_path.parent.stat().st_mode & 0o777}}\\n')\n"
-                "server = socket.socket()\n"
-                "server.bind(('127.0.0.1', int(port)))\n"
-                "server.listen(1)\n"
-                f"Path({temp!r}, 'llama-server.pid').write_text(str(os.getpid()))\n"
-                "while True: time.sleep(.1)\n"
-            ))
+            self.write_fake_workers(
+                root,
+                self._health_server_snippet(
+                    temp,
+                    extra_before_serve=(
+                        f"attempts = Path({str(attempts)!r})\n"
+                        "seen = attempts.read_text().splitlines() if attempts.exists() else []\n"
+                        "with attempts.open('a') as f: f.write(str(port) + '\\n')\n"
+                        "if not seen:\n"
+                        "    sys.exit(1)\n"
+                        f"Path({str(key_info)!r}).write_text(f'{{key_path}}\\n{{key_path.stat().st_mode & 0o777}}\\n{{key_path.parent.stat().st_mode & 0o777}}\\n')\n"
+                    ),
+                ),
+            )
             env = {**os.environ, "XDG_RUNTIME_DIR": str(xdg_runtime)}
             process = self.run_runner(root, env=env)
             try:
                 deadline = time.monotonic() + 5
                 markers = [root / (name + ".pid") for name in ("llama-server", "natsc_scorer")]
-                while not all(path.exists() for path in markers):
+                while not all(path.exists() and path.read_text().strip() for path in markers):
                     if process.poll() is not None or time.monotonic() >= deadline:
                         self.fail("fake inference workers did not start after port retry")
                     time.sleep(.02)
@@ -176,15 +191,7 @@ class RunLocalTests(unittest.TestCase):
             root = Path(temp)
             self.write_fake_workers(
                 root,
-                (
-                    "import os, socket, sys, time\nfrom pathlib import Path\n"
-                    "port = int(sys.argv[sys.argv.index('--port') + 1])\n"
-                    f"Path({temp!r}, 'llama-server.pid').write_text(str(os.getpid()))\n"
-                    "server = socket.socket()\n"
-                    "server.bind(('127.0.0.1', port))\n"
-                    "server.listen(1)\n"
-                    "while True: time.sleep(.1)\n"
-                ),
+                self._health_server_snippet(temp),
                 (
                     "import os, sys, time\nfrom pathlib import Path\n"
                     f"Path({temp!r}, 'natsc_scorer.pid').write_text(str(os.getpid()))\n"
@@ -202,6 +209,55 @@ class RunLocalTests(unittest.TestCase):
                 for pid in (llama_pid, scorer_pid):
                     with self.assertRaises(ProcessLookupError):
                         os.kill(pid, 0)
+            finally:
+                try:
+                    os.killpg(process.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                process.wait()
+
+    def test_waits_for_authenticated_health_200_after_503(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            self.write_fake_workers(
+                root,
+                self._health_server_snippet(temp, status_sequence=(503, 503, 200)),
+            )
+            process = self.run_runner(root)
+            try:
+                deadline = time.monotonic() + 5
+                markers = [root / (name + ".pid") for name in ("llama-server", "natsc_scorer")]
+                while not all(path.exists() and path.read_text().strip() for path in markers):
+                    if process.poll() is not None or time.monotonic() >= deadline:
+                        self.fail("workers did not become ready after 503 -> 200 health transition")
+                    time.sleep(.02)
+                process.send_signal(signal.SIGTERM)
+                _, error = process.communicate(timeout=5)
+                self.assertEqual(process.returncode, 0, error)
+            finally:
+                try:
+                    os.killpg(process.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                process.wait()
+
+    def test_startup_timeout_terminates_unhealthy_llama_server(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            self.write_fake_workers(
+                root,
+                self._health_server_snippet(temp, status_sequence=(503,)),
+            )
+            env = {**os.environ, "NATSC_STARTUP_TIMEOUT": "0.25"}
+            process = self.run_runner(root, env=env)
+            try:
+                _, error = process.communicate(timeout=5)
+                self.assertNotEqual(process.returncode, 0)
+                self.assertIn("did not become healthy", error)
+                self.assertFalse((root / "natsc_scorer.pid").exists())
+                llama_pid = int((root / "llama-server.pid").read_text())
+                with self.assertRaises(ProcessLookupError):
+                    os.kill(llama_pid, 0)
             finally:
                 try:
                     os.killpg(process.pid, signal.SIGKILL)

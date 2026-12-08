@@ -441,7 +441,7 @@
 +    std::string decoded;
 +    mozc::config::Config config;
 +    if (data->value().size() > 4 * 1024 * 1024 ||
-+        !absl::Base64Unescape(data->value(), &decoded) || decoded.empty() || !config.ParseFromString(decoded)) {
++        !absl::Base64Unescape(data->value(), &decoded) || !config.ParseFromString(decoded)) {
 +      fullConfig_.error.setValue("Invalid Mozc configuration.");
 +    } else if (!client_->SetConfig(config)) {
 +      fullConfig_.error.setValue("Could not save the configuration; existing settings preserved.");

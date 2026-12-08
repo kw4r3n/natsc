@@ -23,15 +23,45 @@ inline void ReloadNatscUiLanguage() {
     natscJapaneseUi = choice == "ja";
     return;
   }
-  const char* language = std::getenv("LANGUAGE");
-  if (!language || !*language) language = std::setlocale(LC_MESSAGES, nullptr);
-  natscJapaneseUi = language && std::string_view(language).starts_with("ja");
+  std::string_view locale;
+  if (const char* language = std::getenv("LANGUAGE"); language && *language) {
+    std::string_view list(language);
+    while (!list.empty()) {
+      const size_t colon = list.find(':');
+      const std::string_view entry = list.substr(0, colon);
+      if (!entry.empty()) {
+        locale = entry;
+        break;
+      }
+      if (colon == std::string_view::npos) break;
+      list.remove_prefix(colon + 1);
+    }
+  }
+  if (locale.empty()) {
+    for (const char* name : {"LC_ALL", "LC_MESSAGES", "LANG"}) {
+      if (const char* value = std::getenv(name); value && *value) {
+        locale = value;
+        break;
+      }
+    }
+  }
+  if (locale.empty()) {
+    if (const char* current = std::setlocale(LC_MESSAGES, nullptr);
+        current && *current) {
+      locale = current;
+    }
+  }
+  natscJapaneseUi =
+      locale == "ja" || locale.starts_with("ja_") ||
+      locale.starts_with("ja-") || locale.starts_with("ja.") ||
+      locale.starts_with("ja@");
 }
 inline const char* NatscUiText(const char* source) {
   if (!natscJapaneseUi) return source;
   static constexpr std::pair<std::string_view, const char*> translations[] = {
       {"All", "すべて"},
       {"Always", "常に"},
+      {"Auto-detect Japanese and English in mixed input", "日英混在入力を自動判定する"},
       {"Direct", "直接入力"},
       {"Expand Usage (Requires vertical candidate list)", "用例の表示 (候補が縦並びのとき)"},
       {"Fix embedded preedit cursor at the beginning of the preedit", "プリエディットカーソルをプリエディットの先頭に固定する"},
