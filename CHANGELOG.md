@@ -1,5 +1,9 @@
 # 変更履歴
 
+## v2026.12.10.1 (2026-12-10)
+
+- **日英自動混在入力のローマ字判定改善**: `えでぃた`（`edelita`）のように `l` 付き小書き母音（`la` / `li` / `lu` / `le` / `lo`）を含むカタカナ語が `絵deliた` のように英単語へ誤分割される不具合を修正しました。直前モーラが日本語由来の組み合わせ（`te` / `de` の後の `li`、`fu` / `hu` / `ku` / `tu` / `tsu` / `u` / `vu` の後の小書き母音、`to` / `do` の後の `lu`、促音付き含む）のときだけ小書き母音を受理し、`file` / `line` / `linux` / `like` / `delete` / `deliver` などの英単語判定を維持しています。あわせて衝突のない拡張ローマ字（`cyi` / `cye` / `twu` / `dwu` / `xn` など）を追加しました。
+
 ## v2026.12.08.2 (2026-12-08)
 
 - **`--systemd-dir` オプションの追加**: `install` / `update` / `uninstall` で systemd ユーザーユニット（`natsc-inference.service` / `natsc-candidate-ui.service`）の書き出し先を明示指定できるようにし、`~/.config/systemd/user/` のシンボリックリンク保護を保ったまま dotfiles 管理下の実体ディレクトリへ配置可能にしました。通常の管理対象ユニット更新時に `.service.bak` を残さないようにしています。
