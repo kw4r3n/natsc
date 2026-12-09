@@ -39,14 +39,19 @@ class TempDirectory {
 TEST(RomajiTest, AcceptsJapanese) {
   for (const char* word : {"kyouha", "kamiwokiru", "haisha", "kitte", "shinbun", "xtu", "ltsu",
                            "node", "same", "take", "make", "demo", "site", "more", "sushi",
-                           "kyouhan", "konnichiha", "gakkou", "n", ""}) {
+                           "kyouhan", "konnichiha", "gakkou", "n", "",
+                           "edelita", "delisupurei", "pa-teli-", "sekuriteli", "fuliruta",
+                           "ulindou", "ulebu", "silea", "chilekku", "fulonto", "tolu-", "dolu",
+                           "hatteli", "cye", "twu", "dwu", "xn"}) {
     EXPECT_TRUE(ParseStandardRomaji(word).complete) << word;
   }
 }
 
 TEST(RomajiTest, RejectsEnglish) {
   for (const char* word : {"google", "code", "file", "line", "linux", "npm", "install", "park",
-                           "python", "rust", "love", "save", "query", "hello"}) {
+                           "python", "rust", "love", "save", "query", "hello", "delete",
+                           "deliver", "delivery", "select", "release", "regulate", "regulation",
+                           "like", "life", "local", "login"}) {
     const RomajiParse parse = ParseStandardRomaji(word);
     EXPECT_FALSE(parse.complete) << word;
     EXPECT_FALSE(parse.valid_prefix) << word;
@@ -444,6 +449,59 @@ TEST(LexiconTest, HasPrefixFiltersShortLowCountRows) {
   EXPECT_EQ(lexicon.WordFrequency("qzy"), 5);
   EXPECT_TRUE(lexicon.HasPrefix("qz"));
   EXPECT_TRUE(lexicon.HasPrefix("qzy"));
+}
+
+TEST(DetectorTest, KeepsSmallLVowelJapaneseWithoutSplittingEnglishSubstrings) {
+  TempDirectory directory;
+  const fs::path db_path = directory.path() / "en.sqlite3";
+  sqlite3* db = nullptr;
+  ASSERT_EQ(sqlite3_open(db_path.c_str(), &db), SQLITE_OK);
+  ASSERT_EQ(sqlite3_exec(
+                db,
+                "CREATE TABLE words (word TEXT PRIMARY KEY, count INTEGER);"
+                "INSERT INTO words VALUES ('deli', 2), ('delete', 5), ('deliver', 10),"
+                " ('file', 15), ('line', 74);",
+                nullptr, nullptr, nullptr),
+            SQLITE_OK);
+  sqlite3_close(db);
+
+  EnglishLexicon lexicon(db_path);
+  LearningStore store(directory.path() / "learn.tsv");
+  store.Load();
+
+  auto run = [&](const std::string& keys) {
+    MixedSession session(lexicon, store, [](const std::string& raw) { return "{" + raw + "}"; });
+    for (char c : keys) {
+      const std::string tail =
+          session.mode() == MixedSession::Mode::kEnglish ? session.active_raw() : "";
+      session.OnChar(c, IsEnglishContext(session.ContextText() + tail));
+    }
+    const auto commit = session.OnEnter(IsEnglishContext(session.ContextText()), false);
+    if (commit.handled) return commit.text;
+    std::string text = session.PrefixDisplay();
+    if (session.mode() == MixedSession::Mode::kJapanese) text += "{" + session.active_raw() + "}";
+    return text;
+  };
+
+  EXPECT_EQ(run("edelita"), "{edelita}");
+  EXPECT_EQ(run("kyouhaedelitawo"), "{kyouhaedelitawo}");
+  EXPECT_EQ(run("pa-teli-"), "{pa-teli-}");
+  EXPECT_EQ(run("fulonto"), "{fulonto}");
+  EXPECT_EQ(run("delete"), "delete");
+  EXPECT_EQ(run("deliver"), "deliver");
+  EXPECT_EQ(run("file"), "file");
+  EXPECT_EQ(run("line"), "line");
+
+  MixedSession bs_session(lexicon, store, [](const std::string& raw) { return "{" + raw + "}"; });
+  for (char c : std::string("edelita")) bs_session.OnChar(c, false);
+  bs_session.OnBackspace();
+  EXPECT_EQ(bs_session.active_raw(), "edeli");
+  bs_session.OnBackspace();
+  EXPECT_EQ(bs_session.active_raw(), "ede");
+  bs_session.OnBackspace();
+  EXPECT_EQ(bs_session.active_raw(), "e");
+  bs_session.OnBackspace();
+  EXPECT_EQ(bs_session.active_raw(), "");
 }
 
 }  // namespace
