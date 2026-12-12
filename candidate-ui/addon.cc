@@ -104,7 +104,6 @@ public:
     void resume() override {
         mouseEnabled_ = false;
         if (auto *fallback = classicui()) {
-            static_cast<fcitx::UserInterface *>(fallback)->suspend();
             fallbackUsed_ = false;
             fallbackContext_ = {};
             try {
@@ -375,7 +374,6 @@ private:
         if (auto *fallback = classicui()) static_cast<fcitx::UserInterface *>(fallback)->suspend();
         fallbackUsed_ = false;
         fallbackContext_ = {};
-        if (auto *tray = notificationitem()) tray->call<fcitx::INotificationItem::enable>();
     }
     static bool hasVisiblePanel(const fcitx::InputPanel &panel) {
         const auto list = panel.candidateList();
@@ -391,6 +389,8 @@ private:
                     fallbackUsed_ = true;
                 }
                 fallbackContext_ = ic->watch();
+            } else if (!fallbackUsed_) {
+                return;
             }
             ui->update(component, ic);
         }

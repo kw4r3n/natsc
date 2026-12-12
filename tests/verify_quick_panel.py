@@ -43,10 +43,27 @@ def session():
     def owner(name):
         return bus.call_sync('org.freedesktop.DBus', '/org/freedesktop/DBus', 'org.freedesktop.DBus',
             'NameHasOwner', GLib.Variant('(s)', (name,)), None, Gio.DBusCallFlags.NONE, 1000, None).unpack()[0]
+    sni_items = []
+    sni_xml = """<node><interface name="org.kde.StatusNotifierWatcher">
+      <method name="RegisterStatusNotifierItem"><arg type="s" direction="in"/></method>
+      <property name="IsStatusNotifierHostRegistered" type="b" access="read"/>
+      <property name="ProtocolVersion" type="i" access="read"/>
+    </interface></node>"""
+    def on_sni_call(_conn, sender, _path, _iface, method, params, invocation):
+        if method == 'RegisterStatusNotifierItem':
+            sni_items.append((sender, params.unpack()[0]))
+        invocation.return_value(None)
+    def on_sni_get(_conn, _sender, _path, _iface, prop):
+        return GLib.Variant('b', True) if prop == 'IsStatusNotifierHostRegistered' else GLib.Variant('i', 0)
+    sni_reg = bus.register_object('/StatusNotifierWatcher', Gio.DBusNodeInfo.new_for_xml(sni_xml).interfaces[0],
+        on_sni_call, on_sni_get, None)
+    assert bus.call_sync('org.freedesktop.DBus', '/org/freedesktop/DBus', 'org.freedesktop.DBus',
+        'RequestName', GLib.Variant('(su)', ('org.kde.StatusNotifierWatcher', 4)),
+        None, Gio.DBusCallFlags.NONE, 1000, None).unpack()[0] == 1
     x = display.Display()
     with (ROOT / 'build/quick-fcitx.log').open('w') as log, (ROOT / 'build/quick-panel.log').open('w') as panel_log:
         fcitx = subprocess.Popen(['fcitx5', '--disable=all',
-            '--enable=natsc,natsclatin,spell,natscquick,classicui,xcb,dbus,dbusfrontend,keyboard', '--keep'], stdout=log, stderr=log)
+            '--enable=natsc,natsclatin,spell,natscquick,classicui,notificationitem,xcb,dbus,dbusfrontend,keyboard', '--keep'], stdout=log, stderr=log)
         panel = None
         try:
             for _ in range(80):
@@ -105,6 +122,37 @@ def session():
                     'ReloadAddonConfig', GLib.Variant('(s)', (addon,)), None,
                     Gio.DBusCallFlags.NONE, 1000, None)
                 QTest.qWait(150)
+            def assert_sni_alive():
+                def live_items():
+                    items = set()
+                    for sender, arg in sni_items:
+                        svc = sender if arg.startswith('/') else arg.split('/', 1)[0]
+                        obj = arg if arg.startswith('/') else '/StatusNotifierItem'
+                        if not owner(svc):
+                            continue
+                        try:
+                            sni_id = bus.call_sync(svc, obj, 'org.freedesktop.DBus.Properties', 'Get',
+                                GLib.Variant('(ss)', ('org.kde.StatusNotifierItem', 'Id')),
+                                None, Gio.DBusCallFlags.NONE, 1000, None).unpack()[0]
+                        except GLib.Error:
+                            continue
+                        if sni_id == 'Fcitx':
+                            items.add(svc)
+                    return items
+                for _ in range(4):
+                    while GLib.MainContext.default().pending():
+                        GLib.MainContext.default().iteration(False)
+                    QTest.qWait(50)
+                live = set()
+                for _ in range(40):
+                    while GLib.MainContext.default().pending():
+                        GLib.MainContext.default().iteration(False)
+                    live = live_items()
+                    if len(live) == 1:
+                        break
+                    QTest.qWait(50)
+                assert len(live) == 1, f'Expected 1 live Fcitx SNI item, got {sorted(live)} (raw={sni_items})'
+            assert_sni_alive()
             def panel_window(pid):
                 atom=x.intern_atom('_NET_WM_PID')
                 matches=[]
@@ -310,6 +358,7 @@ def session():
             type_reading();panel_window(panel.pid)
             assert not classic_windows(), 'Classic UI remained visible alongside Qt Quick'
             key('Escape');key('Escape')
+            assert_sni_alive()
             print('PASS fallback-to-Qt transition displays only one candidate window', flush=True)
             # Latin uses the same real renderer; its candidates commit immediately.
             for language, prefix in [('en', 'hel'), ('fr', 'bon'), ('de', 'gut'), ('hu', 'sze')]:
@@ -378,15 +427,17 @@ def session():
                     assert classic_windows(), 'Classic UI did not show after choosing the standard design'
                     assert popup.get_attributes().map_state != X.IsViewable, 'Qt Quick stayed visible with Classic UI'
                 key('Escape');key('Escape')
+                assert_sni_alive()
             print('PASS candidate design switching: one window for each design', flush=True)
             type_reading();selected=entry.preedit;key('Return');QTest.qWait(100)
             assert entry.text()==selected,'Keyboard commit mismatch'
             stop(fcitx)
-            fcitx=subprocess.Popen(['fcitx5','--disable=all','--enable=natsc,natsclatin,spell,natscquick,classicui,xcb,dbus,dbusfrontend,keyboard','--keep'],stdout=log,stderr=log)
+            fcitx=subprocess.Popen(['fcitx5','--disable=all','--enable=natsc,natsclatin,spell,natscquick,classicui,notificationitem,xcb,dbus,dbusfrontend,keyboard','--keep'],stdout=log,stderr=log)
             QTest.qWait(1800)
             subprocess.run(['fcitx5-remote','-s','natsc'],check=True)
             subprocess.run(['fcitx5-remote','-o'],check=True)
             type_reading();panel_window(panel.pid)
+            assert_sni_alive()
             print('PASS Fcitx restart reconnects to the running renderer',flush=True)
             key('Escape');key('Escape');QTest.qWait(200)
             assert popup.get_attributes().map_state!=X.IsViewable,'Popup remained after cancellation'
@@ -406,6 +457,7 @@ def session():
                     if w.get_geometry().height>30:found.append(w)
             assert found,'No Classic UI fallback after renderer stopped'
             assert app.primaryScreen().grabWindow(found[-1].id).save(str(out/'fallback-classicui.png'))
+            assert_sni_alive()
             key('Return')
             print('PASS keyboard commit, cancel, focus-loss hide, renderer-exit Classic UI fallback',flush=True)
             from panel import XML, SERVICE, PATH, frame_message
@@ -459,6 +511,12 @@ def session():
         finally:
             if panel:stop(panel)
             stop(fcitx)
+            try:
+                bus.call_sync('org.freedesktop.DBus', '/org/freedesktop/DBus', 'org.freedesktop.DBus',
+                    'ReleaseName', GLib.Variant('(s)', ('org.kde.StatusNotifierWatcher',)), None, Gio.DBusCallFlags.NONE, 1000, None)
+                bus.unregister_object(sni_reg)
+            except Exception:
+                pass
             x.close()
 
 
@@ -511,6 +569,7 @@ def capture(client_panel=False, shortcuts=False):
                 try:
                     code=child.wait(timeout=90)
                     assert code==0,(ROOT/'build/live-quick-test.log').read_text()
+                    assert 'NotificationItem::disable called without enable.' not in (ROOT/'build/quick-fcitx.log').read_text(), (ROOT/'build/quick-fcitx.log').read_text()
                 finally:
                     try:os.killpg(child.pid,signal.SIGTERM)
                     except ProcessLookupError:pass
