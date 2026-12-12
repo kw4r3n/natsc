@@ -1,5 +1,9 @@
 # 変更履歴
 
+## v2026.12.12.1 (2026-12-12)
+
+- **Qt Quick 候補パネルのトレイアイコン維持修正**: Fcitx 5 の `NotificationItem` が `enable()` / `disable()` を参照カウンタで管理する仕様に対し、`QuickUI::resume()` 内の重複した `classicui->suspend()` 呼び出しと `QuickUI::hideFallback()` 内の対にならない `notificationitem->enable()` 呼び出しを削除し、UI 切り替えや Fcitx 5 再起動でトレイアイコンが消える・カウンタが不整合になる不具合を修正しました。あわせて `QuickUI::updateFallback()` で停止中 `ClassicUI` への非 `InputPanel` 更新転送を抑止し、`tests/verify_quick_panel.py` にライブ SNI アイテムの一意性および `NotificationItem` 不整合ログ不在の結合検証を追加しました。
+
 ## v2026.12.10.1 (2026-12-10)
 
 - **日英自動混在入力のローマ字判定改善**: `えでぃた`（`edelita`）のように `l` 付き小書き母音（`la` / `li` / `lu` / `le` / `lo`）を含むカタカナ語が `絵deliた` のように英単語へ誤分割される不具合を修正しました。直前モーラが日本語由来の組み合わせ（`te` / `de` の後の `li`、`fu` / `hu` / `ku` / `tu` / `tsu` / `u` / `vu` の後の小書き母音、`to` / `do` の後の `lu`、促音付き含む）のときだけ小書き母音を受理し、`file` / `line` / `linux` / `like` / `delete` / `deliver` などの英単語判定を維持しています。あわせて衝突のない拡張ローマ字（`cyi` / `cye` / `twu` / `dwu` / `xn` など）を追加しました。
